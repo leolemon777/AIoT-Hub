@@ -1,7 +1,9 @@
-// 方太集团总控（MES 生产与供应链协同）+ 六大工厂 × 四大工程模块（LCIA / EHS / 工业视觉 / 工业控制）结构化数据底座
+// 方太集团总控（MES 生产与供应链协同）+ 五大整机工厂与电控车间 × 四大工程模块（LCIA / EHS / 工业视觉 / 工业控制）结构化数据底座
 // 注：所有数值均为前端演示示例，预留各工厂专属数字孪生与实时接口槽位。
 
-export type PlantId = 'gas' | 'water' | 'elec1' | 'elec2' | 'elec3' | 'ctrl';
+import { FACTORIES, type FactoryId } from './factories';
+
+export type PlantId = FactoryId | 'ctrl';
 export type ModuleKey = 'overview' | 'lcia' | 'ehs' | 'vision' | 'control';
 
 export interface MesWorkOrder {
@@ -127,7 +129,7 @@ export interface PlantConfig {
   coreProducts: string;
   accentHex: string;
   twinSummary: string;
-  twinLayout: 'gas_test' | 'water_clean' | 'hood_press' | 'cooking_center' | 'dishwasher_loop' | 'smt_pcba';
+  twinLayout: 'gas_test' | 'water_clean' | 'hood_press' | 'hood_assembly' | 'dishwasher_loop' | 'smt_pcba';
   mes: PlantMesSummary;
   kpis: {
     onlineNodes: number;
@@ -146,14 +148,14 @@ export const SUPPLY_CHAIN_FLOW = [
   { step: '01', stage: '销售预测与订单锁单', sys: 'CRM / DMS', metric: '11,400 台', sub: '今日主计划锁定 · 急单 3 批已评审' },
   { step: '02', stage: 'APS 有限产能排程', sys: 'APS + ERP', metric: '26 条主线', sub: '模具/产能约束自动均衡排程' },
   { step: '03', stage: 'SRM 外协与电控齐套', sys: 'SRM + 电控车间', metric: '99.3% 齐套', sub: 'JIT 2–6h 配送到线边超市' },
-  { step: '04', stage: '六厂 MES 过站防错执行', sys: 'MES + AIoT', metric: '98.8% 达成', sub: '一物一码 · 视觉/气密/扭力直采' },
+  { step: '04', stage: '五厂 MES 过站防错执行', sys: 'MES + AIoT', metric: '98.8% 达成', sub: '一物一码 · 视觉/气密/扭力直采' },
   { step: '05', stage: '立体库入库与干线发运', sys: 'WMS + TMS', metric: '38h 交付', sub: 'AGV 自动入库 · 全国 32 仓直发' },
 ];
 
 export const ANDON_ALERTS = [
-  { id: 'AD-108', plantId: 'elec1' as PlantId, plantName: '电器一厂', line: '总装一线 ST-05', type: '设备/标定', desc: '3D 结构光相机标定临期预警，点云上传微延迟 47s', owner: '视觉/OT 周航', sla: '剩余 12 min', level: 'warn' as const },
-  { id: 'AD-112', plantId: 'elec3' as PlantId, plantName: '电器三厂', line: '内胆总装二线', type: '物料齐套', desc: '高能气泡喷淋臂外协件安全库存低于 2.5h 水位，已触发 SRM 催交', owner: '物控 李敏', sla: 'ASN 在途 28 min 到厂', level: 'warn' as const },
-  { id: 'AD-095', plantId: 'gas' as PlantId, plantName: '燃气工厂', line: '燃热合装一线', type: '换型协同', desc: '16L 恒温机型切换电子 SOP 与电枪扭矩配方已完成校验', owner: '工艺 陈立', sla: '已闭环', level: 'ok' as const },
+  { id: 'AD-108', plantId: 'elec1' as const, line: '总装一线 ST-05', type: '设备/标定', desc: '3D 结构光相机标定临期预警，点云上传微延迟 47s', owner: '视觉/OT 周航', sla: '剩余 12 min', level: 'warn' as const },
+  { id: 'AD-112', plantId: 'elec2' as const, line: '嵌洗智能总装一线', type: '物料齐套', desc: '高能气泡喷淋臂外协件安全库存低于 2.5h 水位，已触发 SRM 催交', owner: '物控 李敏', sla: 'ASN 在途 28 min 到厂', level: 'warn' as const },
+  { id: 'AD-095', plantId: 'gas' as const, line: '蒸烤微总装线', type: '换型协同', desc: '蒸烤微一体机切换电子 SOP 与电枪扭矩配方已完成校验', owner: '工艺 陈立', sla: '已闭环', level: 'ok' as const },
 ];
 
 export const CAMERA_CATALOG: CameraCatalogItem[] = [
@@ -246,11 +248,10 @@ export const CAMERA_CATALOG: CameraCatalogItem[] = [
 export const PLANTS: PlantConfig[] = [
   {
     id: 'gas',
-    name: '燃气工厂',
+    ...FACTORIES.gas,
     enName: 'GAS APPLIANCE PLANT',
     code: 'PLANT-01',
-    category: '燃气灶具 · 燃气热水器',
-    coreProducts: '高效直喷嵌入式燃气灶 · 零冷水燃气热水器 · 精锻铜阀体',
+    coreProducts: '高效直喷嵌入式燃气灶 · 嵌入式蒸烤微一体机',
     accentHex: '#E5853B',
     twinSummary: '围绕铜阀体精益上料、双通道差压气密测试、火盖同轴视觉防错与在线自动点火热效率测试构建产线数字孪生。',
     twinLayout: 'gas_test',
@@ -265,13 +266,13 @@ export const PLANTS: PlantConfig[] = [
       kittingPct: 99.6,
       activeLines: '5 / 5 条主线运行',
       andonOpen: 0,
-      ctrlBoardSupply: '由电控车间 JIT 配套脉冲点火器与恒温主控板（齐套 100%）',
+      ctrlBoardSupply: '由电控车间 JIT 配套灶具点火器与蒸烤微温控板（齐套 100%）',
       hourlyActual: [295, 308, 302, 298, 306, 303],
       hourlyPlan: [300, 300, 300, 300, 300, 300],
       workOrders: [
         { woNo: 'WO-GAS-1201A', lineName: '灶具总装一线', skuCode: 'JZT-HECB.D', productName: '高效直喷五腔燃气灶 (12T天然气)', planQty: 1100, actualQty: 846, kittingPct: 100, taktSec: 18.5, fpy: '99.8%', status: 'running' },
         { woNo: 'WO-GAS-1201B', lineName: '灶具总装二线', skuCode: 'JZY-TH27B', productName: '嵌入式钢化玻璃灶具 (20Y液化气)', planQty: 700, actualQty: 524, kittingPct: 99.5, taktSec: 20.2, fpy: '99.6%', status: 'running' },
-        { woNo: 'WO-GAS-1201C', lineName: '燃热合装一线', skuCode: 'JSQ31-X16G', productName: '16L 磁化恒温零冷水燃气热水器', planQty: 600, actualQty: 442, kittingPct: 99.2, taktSec: 24.0, fpy: '99.7%', status: 'running' },
+        { woNo: 'WO-GAS-1201C', lineName: '蒸烤微总装线', skuCode: 'ZKW-01', productName: '嵌入式蒸烤微一体机', planQty: 600, actualQty: 442, kittingPct: 99.2, taktSec: 24.0, fpy: '99.7%', status: 'running' },
       ],
     },
     kpis: { onlineNodes: 4280, lciaRacks: 86, visionCams: 42, plcCount: 38 },
@@ -322,10 +323,9 @@ export const PLANTS: PlantConfig[] = [
 
   {
     id: 'water',
-    name: '净水机工厂',
+    ...FACTORIES.water,
     enName: 'WATER PURIFIER PLANT',
     code: 'PLANT-02',
-    category: 'NSP 净水 · 净热一体机',
     coreProducts: 'NSP 选择性过滤母婴净水机 · 嵌入式净热一体机 · 集成水路板',
     accentHex: '#38BDF8',
     twinSummary: '围绕十万级无尘 NSP 膜自动卷制、集成水路板超声波焊接、1.6MPa 水锤脉冲测试与无菌充氮封口构建数字孪生。',
@@ -391,10 +391,9 @@ export const PLANTS: PlantConfig[] = [
 
   {
     id: 'elec1',
-    name: '电器一厂',
+    ...FACTORIES.elec1,
     enName: 'ELECTRICAL PLANT I',
     code: 'PLANT-03',
-    category: '吸油烟机主力基地',
     coreProducts: '超薄近吸油烟机 · 欧式顶吸油烟机 · 304 无缝集烟腔冲焊',
     accentHex: '#E8863A',
     twinSummary: '贯通千吨伺服冲压、六轴机器人激光无缝焊、直流变频蜗壳总装及双目蓝光 3D 挂板孔系测量数字孪生。',
@@ -466,79 +465,11 @@ export const PLANTS: PlantConfig[] = [
 
   {
     id: 'elec2',
-    name: '电器二厂',
+    ...FACTORIES.elec2,
     enName: 'ELECTRICAL PLANT II',
     code: 'PLANT-04',
-    category: '集成烹饪中心 · 蒸烤',
-    coreProducts: '玥影集成烹饪中心 X系列 · 嵌入式蒸烤一体机 · 瓷膜内胆',
-    accentHex: '#F59E0B',
-    twinSummary: '围绕瓷膜内胆拼焊、三层隔热门体 LCIA 定中合装、微晶面板光翼匀光检测与 120 工位立体带载老化线构建数字孪生。',
-    twinLayout: 'cooking_center',
-    mes: {
-      unit: '台',
-      planToday: 1900,
-      actualToday: 1416,
-      targetNow: 1425,
-      attainmentPct: 99.4,
-      oeePct: 94.9,
-      fpyPct: 99.5,
-      kittingPct: 99.5,
-      activeLines: '4 / 4 条主线运行',
-      andonOpen: 0,
-      ctrlBoardSupply: '由电控车间配套双温双控精准温场板与彩膜触控屏模组',
-      hourlyActual: [236, 238, 234, 235, 237, 236],
-      hourlyPlan: [238, 238, 238, 237, 237, 237],
-      workOrders: [
-        { woNo: 'WO-IC-1201A', lineName: '集成烹饪总装一线', skuCode: 'X20.i-YUEYING', productName: '玥影灰集成烹饪中心上排集成机', planQty: 1050, actualQty: 788, kittingPct: 100, taktSec: 26.4, fpy: '99.6%', status: 'running' },
-        { woNo: 'WO-IC-1201B', lineName: '蒸烤一体机总装线', skuCode: 'ZK50-X20', productName: '嵌入式温湿双控蒸烤烹饪机', planQty: 850, actualQty: 628, kittingPct: 99.1, taktSec: 27.8, fpy: '99.4%', status: 'running' },
-      ],
-    },
-    kpis: { onlineNodes: 5410, lciaRacks: 118, visionCams: 52, plcCount: 46 },
-    twinZones: [
-      { id: 'E2-1', name: '纳米瓷膜内胆拼焊岛', sub: '焊缝圆角激光轮廓扫描', metric: 'FPY 99.91%', pos: [-8.4, 0, 0] },
-      { id: 'E2-2', name: '三层隔热玻璃门 LCIA 台', sub: '重力杠杆四向同步定中', metric: '对中 ±0.15mm', pos: [-2.8, 0, 0] },
-      { id: 'E2-3', name: '玥影光翼面板贴合视觉站', sub: '灯带匀光与缝隙面差检视', metric: '面差 <0.25mm', pos: [2.8, 0, 0] },
-      { id: 'E2-4', name: '智能立体带载老化阵列', sub: '蒸汽/烤管功率与温升遥测', metric: '在测 116 台', pos: [8.4, 0, 0] },
-    ],
-    lcia: [
-      { id: 'LC-E201', name: '三层隔热门玻璃重力压发四向自动定中治具', mechanism: '放下外层玥影微晶玻璃瞬间，利用自重压下联动斜楔，四边导轮同步向中心归正 ±0.15mm', pipeSpec: '高刚性方形精益铝管 + POM 防刮导轮', sensorTag: '玻璃到位真空负压确认开关', cycleGain: '门体贴合偏位返工下降 86% · 零伺服电机成本', costLevel: '自制投入 ¥2,680', cyclesToday: 1416, status: 'normal' },
-      { id: 'LC-E202', name: '多温区线束精益管扇形顺序联锁拣选架', mechanism: '按 SOP 顺序联动推拉滑门：取走主加热管线束后，机械连杆才自动推开 NTC 温包线束仓门', pipeSpec: '防静电精益管 + 机械顺序联锁滑盖', sensorTag: '光栅取料防呆确认', cycleGain: '复杂线束零漏插、零错序', costLevel: '自制投入 ¥1,540', cyclesToday: 1416, status: 'normal' },
-    ],
-    ehs: [
-      { id: 'EH-E201', area: '整机高压耐压绝缘与高温蒸汽老化区', category: '静电/消防', metricLabel: '测试台保护接地环路阻抗', metricValue: '0.18 Ω', limitLabel: '安全红线 < 1.0 Ω', status: 'safe', cameraOrSensor: '在线接地监测仪 + 顶部红外热像', note: '220°C 高温烤制老化全程红外巡检接线端子温升。' },
-    ],
-    vision: [
-      { id: 'VS-E201', station: 'ST-E204 玥影一字光翼呼吸灯匀光与触控丝印检测', target: '导光条全长亮度均匀性、色温一致性及图标丝印针孔缺损', cameraModel: 'Hikrobot MV-CH120-10GM', sensorSpec: '12MP · Sony IMX304 全局快门', lensSpec: 'f=25mm C口高解析定焦', lightType: '暗箱自发光采图 + 低角度条形光检缝隙', interfaceType: '10GigE', fps: 9, exposureUs: 8500, passRate: '99.85%', image: '/evidence/hood-3d.jpg', defectLabel: '光翼面板贴合度检测', bbox: { x: 57.5, y: 53.8, w: 16, h: 18.5 } },
-    ],
-    control: {
-      model: 'Siemens S7-1516-3 PN/DP',
-      brand: '西门子自动化',
-      protocol: 'Profinet + Modbus TCP 老化群控',
-      ip: '192.168.40.12',
-      scanMs: 1.9,
-      manifoldModel: 'SMC EX600 总线阀岛 + 多级真空发生器模组',
-      airPressureMpa: 0.60,
-      diPoints: [
-        { addr: 'I0.0', label: '微晶玻璃真空吸盘组负压达标 (-65kPa)', on: true },
-        { addr: 'I0.1', label: '恒压贴合滚压气缸下限位磁簧', on: true },
-        { addr: 'I0.2', label: '立体老化仓自动供电快插锁紧', on: true },
-      ],
-      valves: [
-        { id: 'vc1', code: 'YV-401', plcDo: 'Q0.0', name: '玻璃吸盘组真空发生供给电磁阀', valveType: '两位两通直动式', actuator: 'SMC 节能自锁真空发生器', fbHome: '常压', fbWork: '负压达标 ON', energized: true, strokeMs: 65, cyclesWan: 29.0 },
-        { id: 'vc2', code: 'YV-402', plcDo: 'Q0.1', name: '吸盘微正压破真空软放料电磁阀', valveType: '两位两通直动式', actuator: '破真空缓冲支路', fbHome: '—', fbWork: '脱开确认', energized: false, strokeMs: 30, cyclesWan: 29.0 },
-        { id: 'vc3', code: 'YV-403', plcDo: 'Q0.2', name: '面板背胶恒压滚压气缸电磁阀', valveType: '三位五通中封', actuator: '精密低摩擦保压气缸', fbHome: 'I1.4', fbWork: 'I1.5', energized: true, strokeMs: 240, cyclesWan: 29.0 },
-      ],
-    },
-  },
-
-  {
-    id: 'elec3',
-    name: '电器三厂',
-    enName: 'ELECTRICAL PLANT III',
-    code: 'PLANT-05',
-    category: '高能气泡洗碗机基地',
     coreProducts: '高能气泡嵌入式洗碗机 · 水槽洗碗机 · 全不锈钢一体胆',
-    accentHex: '#10B981',
+    accentHex: '#F59E0B',
     twinSummary: '聚焦不锈钢内胆折弯激光焊、高能气泡文丘里喷淋臂总装、16 工位在线动态淋水检漏与排水性能孪生。',
     twinLayout: 'dishwasher_loop',
     mes: {
@@ -558,24 +489,24 @@ export const PLANTS: PlantConfig[] = [
       hourlyPlan: [200, 200, 200, 200, 200, 200],
       workOrders: [
         { woNo: 'WO-DW-1201A', lineName: '嵌洗智能总装一线', skuCode: 'JBSD2F-X20', productName: '16套高能气泡嵌入式洗碗机', planQty: 950, actualQty: 692, kittingPct: 96.8, taktSec: 28.0, fpy: '99.6%', status: 'andon_warn', statusNote: '喷淋臂补货在途' },
-        { woNo: 'WO-DW-1201B', lineName: '水槽洗碗机总装线', skuCode: 'JBSD2T-Q5W', productName: '新一代水槽果蔬净洗机', planQty: 650, actualQty: 476, kittingPct: 99.5, taktSec: 26.5, fpy: '99.7%', status: 'running' },
+        { woNo: 'WO-DW-1201B', lineName: '水槽洗碗机总装线', skuCode: 'JBSD2T-Q5W', productName: '水槽洗碗机（带果蔬清洗）', planQty: 650, actualQty: 476, kittingPct: 99.5, taktSec: 26.5, fpy: '99.7%', status: 'running' },
       ],
     },
     kpis: { onlineNodes: 4890, lciaRacks: 95, visionCams: 44, plcCount: 42 },
     twinZones: [
-      { id: 'E3-1', name: '不锈钢内胆自动折弯激光焊', sub: '焊缝气密与视觉巡检', metric: '节拍 28.0 s', pos: [-8.4, 0, 0] },
-      { id: 'E3-2', name: '高能气泡喷淋系统合装岛', sub: '喷孔通透高速视觉核验', metric: '补货在途预警', pos: [-2.8, 0, 0], warn: true },
-      { id: 'E3-3', name: '16 工位在线动态淋水测试阵', sub: '气控注水角座阀群控检漏', metric: '16/16 在测', pos: [2.8, 0, 0] },
-      { id: 'E3-4', name: '碗篮导轨顺滑阻尼抽拉检', sub: '拉力传感器曲线判级', metric: '8.4 N 顺滑', pos: [8.4, 0, 0] },
+      { id: 'E2-1', name: '不锈钢内胆自动折弯激光焊', sub: '焊缝气密与视觉巡检', metric: '节拍 28.0 s', pos: [-8.4, 0, 0] },
+      { id: 'E2-2', name: '高能气泡喷淋系统合装岛', sub: '喷孔通透高速视觉核验', metric: '补货在途预警', pos: [-2.8, 0, 0], warn: true },
+      { id: 'E2-3', name: '16 工位在线动态淋水测试阵', sub: '气控注水角座阀群控检漏', metric: '16/16 在测', pos: [2.8, 0, 0] },
+      { id: 'E2-4', name: '碗篮导轨顺滑阻尼抽拉检', sub: '拉力传感器曲线判级', metric: '8.4 N 顺滑', pos: [8.4, 0, 0] },
     ],
     lcia: [
-      { id: 'LC-E301', name: '大型不锈钢碗篮双轨离心阻尼软滑配送架', mechanism: '每隔 60cm 布置离心阻尼滚筒控制大碗篮匀速缓滑到位，杜绝高速撞击变形，空托架底层自动回流', pipeSpec: '双排加强型铝合金精益管 + 离心阻尼滚筒', sensorTag: '首件到位漫反射光电', cycleGain: '大体积碗篮线边零堆地 · 磕碰掉漆归零', costLevel: '自制投入 ¥2,480', cyclesToday: 1168, status: 'normal' },
+      { id: 'LC-E201', name: '大型不锈钢碗篮双轨离心阻尼软滑配送架', mechanism: '每隔 60cm 布置离心阻尼滚筒控制大碗篮匀速缓滑到位，杜绝高速撞击变形，空托架底层自动回流', pipeSpec: '双排加强型铝合金精益管 + 离心阻尼滚筒', sensorTag: '首件到位漫反射光电', cycleGain: '大体积碗篮线边零堆地 · 磕碰掉漆归零', costLevel: '自制投入 ¥2,480', cyclesToday: 1168, status: 'normal' },
     ],
     ehs: [
-      { id: 'EH-E301', area: '在线带电热淋水检漏环形线', category: '静电/消防', metricLabel: 'A 型剩余电流保护监测 (RCD)', metricValue: '泄漏 < 0.8 mA', limitLabel: '跳闸保护红线 10 mA', status: 'safe', cameraOrSensor: '智能绝缘与剩余电流网关', note: '水电同测高风险工段，全线等电位联结与防滑导水格栅完好。' },
+      { id: 'EH-E201', area: '在线带电热淋水检漏环形线', category: '静电/消防', metricLabel: 'A 型剩余电流保护监测 (RCD)', metricValue: '泄漏 < 0.8 mA', limitLabel: '跳闸保护红线 10 mA', status: 'safe', cameraOrSensor: '智能绝缘与剩余电流网关', note: '水电同测高风险工段，全线等电位联结与防滑导水格栅完好。' },
     ],
     vision: [
-      { id: 'VS-E301', station: 'ST-E302 高能气泡喷淋臂微孔通透与锁扣弹开检测', target: '空化气泡喷孔无注塑飞边堵塞、中心快拆锁舌旋转完全到位', cameraModel: 'Daheng MER2-230-168U3M', sensorSpec: '2.3MP · 168fps 大像元全局快门', lensSpec: 'f=12mm 工业定焦镜头', lightType: '高亮度频闪背光板 + 顶环光', interfaceType: 'USB3 Vision', fps: 90, exposureUs: 1200, passRate: '99.91%', image: '/evidence/screw-missing.jpg', defectLabel: '喷淋卡扣锁止核验', bbox: { x: 45.6, y: 42.5, w: 8.8, h: 13.5 } },
+      { id: 'VS-E201', station: 'ST-E202 高能气泡喷淋臂微孔通透与锁扣弹开检测', target: '空化气泡喷孔无注塑飞边堵塞、中心快拆锁舌旋转完全到位', cameraModel: 'Daheng MER2-230-168U3M', sensorSpec: '2.3MP · 168fps 大像元全局快门', lensSpec: 'f=12mm 工业定焦镜头', lightType: '高亮度频闪背光板 + 顶环光', interfaceType: 'USB3 Vision', fps: 90, exposureUs: 1200, passRate: '99.91%', image: '/evidence/screw-missing.jpg', defectLabel: '喷淋卡扣锁止核验', bbox: { x: 45.6, y: 42.5, w: 8.8, h: 13.5 } },
     ],
     control: {
       model: 'Mitsubishi 三菱 iQ-R / FX5U 群控',
@@ -594,6 +525,72 @@ export const PLANTS: PlantConfig[] = [
         { id: 'vd1', code: 'YV-501', plcDo: 'Y00', name: '测试台进水快接枪插拔电磁阀', valveType: '两位五通双电控', actuator: '导杆气缸快速对接插头', fbHome: 'X10', fbWork: 'X11', energized: true, strokeMs: 180, cyclesWan: 41.0 },
         { id: 'vd2', code: 'YV-502', plcDo: 'Y01', name: '65°C 定温软水注水气控角座电磁阀', valveType: '两位两通直动式', actuator: 'DN20 316L 气动角座阀', fbHome: '阀关反馈', fbWork: '阀开反馈', energized: true, strokeMs: 85, cyclesWan: 41.0 },
         { id: 'vd3', code: 'YV-503', plcDo: 'Y02', name: '下线前内胆残水负压抽干电磁阀', valveType: '两位两通直动式', actuator: '文丘里负压抽吸排空阀', fbHome: '—', fbWork: '液位归零', energized: false, strokeMs: 60, cyclesWan: 41.0 },
+      ],
+    },
+  },
+
+  {
+    id: 'elec3',
+    ...FACTORIES.elec3,
+    enName: 'ELECTRICAL PLANT III',
+    code: 'PLANT-05',
+    coreProducts: '侧吸式油烟机 · 顶侧双吸油烟机',
+    accentHex: '#10B981',
+    twinSummary: '覆盖集烟罩装配、导烟板定中、触控面板检测和整机风量测试。',
+    twinLayout: 'hood_assembly',
+    mes: {
+      unit: '台',
+      planToday: 1900,
+      actualToday: 1416,
+      targetNow: 1425,
+      attainmentPct: 99.4,
+      oeePct: 94.9,
+      fpyPct: 99.5,
+      kittingPct: 99.5,
+      activeLines: '4 / 4 条主线运行',
+      andonOpen: 0,
+      ctrlBoardSupply: '由电控车间配套油烟机风机驱动板与触控屏模组',
+      hourlyActual: [236, 238, 234, 235, 237, 236],
+      hourlyPlan: [238, 238, 238, 237, 237, 237],
+      workOrders: [
+        { woNo: 'WO-E3-1201A', lineName: '侧吸烟机总装一线', skuCode: 'HOOD-E3-A', productName: '侧吸式油烟机', planQty: 1050, actualQty: 788, kittingPct: 100, taktSec: 26.4, fpy: '99.6%', status: 'running' },
+        { woNo: 'WO-E3-1201B', lineName: '双吸烟机总装二线', skuCode: 'HOOD-E3-B', productName: '顶侧双吸油烟机', planQty: 850, actualQty: 628, kittingPct: 99.1, taktSec: 27.8, fpy: '99.4%', status: 'running' },
+      ],
+    },
+    kpis: { onlineNodes: 5410, lciaRacks: 118, visionCams: 52, plcCount: 46 },
+    twinZones: [
+      { id: 'E3-1', name: '集烟罩拼焊工位', sub: '焊缝圆角激光轮廓扫描', metric: 'FPY 99.91%', pos: [-8.4, 0, 0] },
+      { id: 'E3-2', name: '玻璃导烟板定中台', sub: '重力杠杆四向同步定中', metric: '对中 ±0.15mm', pos: [-2.8, 0, 0] },
+      { id: 'E3-3', name: '烟机触控面板贴合视觉站', sub: '灯带匀光与缝隙面差检视', metric: '面差 <0.25mm', pos: [2.8, 0, 0] },
+      { id: 'E3-4', name: '油烟机整机风量测试区', sub: '各档风量与电机功率检测', metric: '在测 116 台', pos: [8.4, 0, 0] },
+    ],
+    lcia: [
+      { id: 'LC-E301', name: '烟机玻璃导烟板四向定中治具', mechanism: '放下玻璃导烟板瞬间，利用自重压下联动斜楔，四边导轮同步向中心归正 ±0.15mm', pipeSpec: '高刚性方形精益铝管 + POM 防刮导轮', sensorTag: '玻璃到位真空负压确认开关', cycleGain: '导烟板贴合偏位返工下降 86% · 零伺服电机成本', costLevel: '自制投入 ¥2,680', cyclesToday: 1416, status: 'normal' },
+      { id: 'LC-E302', name: '风机与照明线束精益管扇形顺序联锁拣选架', mechanism: '按 SOP 顺序联动推拉滑门：取走风机线束后，机械连杆才自动推开 照明线束仓门', pipeSpec: '防静电精益管 + 机械顺序联锁滑盖', sensorTag: '光栅取料防呆确认', cycleGain: '复杂线束零漏插、零错序', costLevel: '自制投入 ¥1,540', cyclesToday: 1416, status: 'normal' },
+    ],
+    ehs: [
+      { id: 'EH-E301', area: '烟机电气绝缘与带载测试区', category: '静电/消防', metricLabel: '测试台保护接地环路阻抗', metricValue: '0.18 Ω', limitLabel: '安全红线 < 1.0 Ω', status: 'safe', cameraOrSensor: '在线接地监测仪 + 顶部红外热像', note: '风机带载运行期间监测接线端子温升。' },
+    ],
+    vision: [
+      { id: 'VS-E301', station: 'ST-E304 烟机面板指示灯匀光与触控丝印检测', target: '导光条全长亮度均匀性、色温一致性及图标丝印针孔缺损', cameraModel: 'Hikrobot MV-CH120-10GM', sensorSpec: '12MP · Sony IMX304 全局快门', lensSpec: 'f=25mm C口高解析定焦', lightType: '暗箱自发光采图 + 低角度条形光检缝隙', interfaceType: '10GigE', fps: 9, exposureUs: 8500, passRate: '99.85%', image: '/evidence/hood-3d.jpg', defectLabel: '烟机面板贴合度检测', bbox: { x: 57.5, y: 53.8, w: 16, h: 18.5 } },
+    ],
+    control: {
+      model: 'Siemens S7-1516-3 PN/DP',
+      brand: '西门子自动化',
+      protocol: 'Profinet + Modbus TCP 测试台群控',
+      ip: '192.168.40.12',
+      scanMs: 1.9,
+      manifoldModel: 'SMC EX600 总线阀岛 + 多级真空发生器模组',
+      airPressureMpa: 0.60,
+      diPoints: [
+        { addr: 'I0.0', label: '微晶玻璃真空吸盘组负压达标 (-65kPa)', on: true },
+        { addr: 'I0.1', label: '恒压贴合滚压气缸下限位磁簧', on: true },
+        { addr: 'I0.2', label: '风量测试台供电快插锁紧', on: true },
+      ],
+      valves: [
+        { id: 'vc1', code: 'YV-401', plcDo: 'Q0.0', name: '玻璃吸盘组真空发生供给电磁阀', valveType: '两位两通直动式', actuator: 'SMC 节能自锁真空发生器', fbHome: '常压', fbWork: '负压达标 ON', energized: true, strokeMs: 65, cyclesWan: 29.0 },
+        { id: 'vc2', code: 'YV-402', plcDo: 'Q0.1', name: '吸盘微正压破真空软放料电磁阀', valveType: '两位两通直动式', actuator: '破真空缓冲支路', fbHome: '—', fbWork: '脱开确认', energized: false, strokeMs: 30, cyclesWan: 29.0 },
+        { id: 'vc3', code: 'YV-403', plcDo: 'Q0.2', name: '面板背胶恒压滚压气缸电磁阀', valveType: '三位五通中封', actuator: '精密低摩擦保压气缸', fbHome: 'I1.4', fbWork: 'I1.5', energized: true, strokeMs: 240, cyclesWan: 29.0 },
       ],
     },
   },
@@ -623,9 +620,9 @@ export const PLANTS: PlantConfig[] = [
       hourlyActual: [785, 796, 790, 788, 792, 789],
       hourlyPlan: [775, 775, 775, 775, 775, 775],
       workOrders: [
-        { woNo: 'WO-PCB-1201A', lineName: 'SMT 高速一线', skuCode: 'PCBA-FOC-V4', productName: '直流变频风机 FOC 驱动总成 (供电器一/二厂)', planQty: 2600, actualQty: 2010, kittingPct: 100, taktSec: 6.8, fpy: '99.7%', status: 'running' },
-        { woNo: 'WO-PCB-1201B', lineName: 'SMT 高速二线', skuCode: 'PCBA-GAS-H8', productName: '零冷水恒温与脉冲点火主控板 (供燃气工厂)', planQty: 2000, actualQty: 1520, kittingPct: 100, taktSec: 7.4, fpy: '99.6%', status: 'running' },
-        { woNo: 'WO-PCB-1201C', lineName: 'DIP 与灌封三线', skuCode: 'PCBA-DW-P3', productName: '洗碗机/净水防潮灌封电源控制板 (供净水/三厂)', planQty: 1600, actualQty: 1210, kittingPct: 99.8, taktSec: 11.2, fpy: '99.5%', status: 'running' },
+        { woNo: 'WO-PCB-1201A', lineName: 'SMT 高速一线', skuCode: 'PCBA-FOC-V4', productName: '直流变频风机 FOC 驱动总成（供电器一厂、电器三厂）', planQty: 2600, actualQty: 2010, kittingPct: 100, taktSec: 6.8, fpy: '99.7%', status: 'running' },
+        { woNo: 'WO-PCB-1201B', lineName: 'SMT 高速二线', skuCode: 'PCBA-GAS-H8', productName: '蒸烤微温控板与灶具点火板 (供燃气工厂)', planQty: 2000, actualQty: 1520, kittingPct: 100, taktSec: 7.4, fpy: '99.6%', status: 'running' },
+        { woNo: 'WO-PCB-1201C', lineName: 'DIP 与灌封三线', skuCode: 'PCBA-DW-P3', productName: '洗碗机/净水防潮灌封电源控制板（供电器二厂、净水工厂）', planQty: 1600, actualQty: 1210, kittingPct: 99.8, taktSec: 11.2, fpy: '99.5%', status: 'running' },
       ],
     },
     kpis: { onlineNodes: 3390, lciaRacks: 72, visionCams: 58, plcCount: 34 },
@@ -669,6 +666,6 @@ export const PLANTS: PlantConfig[] = [
   },
 ];
 
-export function getPlant(id?: string): PlantConfig {
-  return PLANTS.find((p) => p.id === id) ?? PLANTS[0];
+export function getPlant(id?: string): PlantConfig | undefined {
+  return PLANTS.find((p) => p.id === id);
 }

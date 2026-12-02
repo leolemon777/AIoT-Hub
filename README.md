@@ -13,7 +13,7 @@
 - 六大制造单元分时节拍流体曲线监控与跨部门快捷入口。
 
 ### 2. 工厂 · 车间 · 业务部门
-- **五大整机工厂**（`/unit/elec1` 电器一厂、`/unit/elec2` 电器二厂、`/unit/elec3` 电器三厂、`/unit/gas` 燃气工厂、`/unit/water` 净水机工厂）：当班 MES 工单执行进度、物料齐套率监控与产线数字孪生规划位。
+- **五大整机工厂**（`/unit/elec1` 电器一厂、`/unit/elec2` 电器二厂、`/unit/elec3` 电器三厂、`/unit/gas` 燃气工厂、`/unit/water` 净水工厂）：当班 MES 工单执行进度、物料齐套率监控与产线数字孪生规划位。
 - **电控车间 — 专属 PCB / SMT 三维数字孪生**（`/unit/ctrl`）：
   - 1:1 还原自动上板机 → 全自动锡膏印刷与 `3D SPI` → 双机高速贴片机（含前置飞达料盘架，`98,400 CPH`）→ 十温区充氮回流焊炉 → 炉后 `3D AOI` → 三防漆涂覆与气动针床 `FCT` 测试全工序，支持沉金 PCB 拼板与洁净室 AMR 动态流转、炉温热场叠加及 `1×–240×` 倍速回放。
 - **品质管理部**（`/unit/quality`）：`IQC / IPQC / FQC / OQC` 四道质量门监控与关键工序 `CTQ & CPK` 受控台账。
@@ -23,6 +23,8 @@
 ![电控车间 SMT 数字孪生](./docs/screenshots/smt-twin.png)
 
 ![中央立体库三维数字孪生](./docs/screenshots/warehouse-twin.png)
+
+**公用工程 · 污水站**（`/wastewater`）沿用仓储和 SMT 的三维场景界面。水流、搅拌、刮泥、气浮刮沫和叠螺脱水随回放时间联动，可切换视角、管线图层和演示工况。布局、设备位号和示例读数取自本机 `wastewater-scada` 项目。`/wastewater?tab=process` 提供可点选的工艺总览和演示测点，可独立于 WebGL 打开。
 
 ### 3. 改善与 EHS 类 (`/module/:modKey`)
 - **EHS 模块**（`/module/ehs`）：可燃气体联锁、洁净室微正压、焊烟负压、全员 `ESD` 在线接地及安全联锁抽检台账。

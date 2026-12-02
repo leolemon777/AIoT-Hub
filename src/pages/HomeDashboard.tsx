@@ -1,456 +1,587 @@
-import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight, Award, Cpu, Sparkles, Truck } from 'lucide-react';
-import { PLANTS, PlantConfig } from '../data/plants';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { flushSync } from 'react-dom';
+import { Link } from 'react-router-dom';
+import {
+  ArrowDownToLine,
+  ArrowUpRight,
+  BadgeCheck,
+  Bell,
+  Bot,
+  CalendarClock,
+  ChevronRight,
+  CircleCheck,
+  ClipboardList,
+  Cpu,
+  Droplets,
+  Factory,
+  Flame,
+  Gauge,
+  LayoutGrid,
+  List,
+  Minus,
+  PackageCheck,
+  PackageSearch,
+  ScanLine,
+  Target,
+  TrendingDown,
+  TrendingUp,
+  TriangleAlert,
+  Truck,
+  Warehouse,
+  Waves,
+  type LucideIcon,
+} from 'lucide-react';
+import { FACTORIES } from '../data/factories';
+import { ANDON_ALERTS, PLANTS, SUPPLY_CHAIN_FLOW, PlantConfig } from '../data/plants';
 import { LOGISTICS_SUMMARY } from '../data/logistics';
+import { useLiveProduction } from '../hooks/useLiveProduction';
+import AnimatedNumber from '../components/dashboard/AnimatedNumber';
+import ActivityRings from '../components/dashboard/ActivityRings';
+import AreaChart from '../components/dashboard/AreaChart';
+import Sparkline from '../components/dashboard/Sparkline';
+import SegThumb from '../components/SegThumb';
+import './HomeDashboard.css';
 
-function RadialRing({
-  pct,
-  size = 58,
-  stroke = 5.5,
-  color = '#0071e3',
-  label,
-}: {
-  pct: number;
-  size?: number;
-  stroke?: number;
-  color?: string;
-  label?: string;
-}) {
-  const r = (size - stroke) / 2;
-  const c = 2 * Math.PI * r;
-  const clamped = Math.max(0, Math.min(100, pct));
-  const offset = c - (clamped / 100) * c;
+const ORDERED_IDS: PlantConfig['id'][] = ['elec1', 'elec2', 'elec3', 'gas', 'water', 'ctrl'];
+const HOURS = ['08:00', '09:00', '10:00', '11:00', '12:00', '13:00'];
+const WEEKDAYS = '日一二三四五六';
+
+const PLANT_ICON: Record<PlantConfig['id'], LucideIcon> = {
+  elec1: Factory,
+  elec2: Factory,
+  elec3: Factory,
+  gas: Flame,
+  water: Droplets,
+  ctrl: Cpu,
+};
+const FLOW_ICONS: LucideIcon[] = [ClipboardList, CalendarClock, PackageSearch, ScanLine, Truck];
+
+const sum = (xs: number[]) => xs.reduce((s, v) => s + v, 0);
+const stagger = (i: number) => ({ '--i': i }) as CSSProperties;
+
+function todayLabel(): string {
+  const d = new Date();
+  return `${d.getMonth() + 1}月${d.getDate()}日 星期${WEEKDAYS[d.getDay()]}`;
+}
+
+/** Runs a state change inside a View Transition when the browser supports it. */
+function withTransition(update: () => void) {
+  const doc = document as Document & {
+    startViewTransition?: (cb: () => void) => { finished: Promise<void> };
+  };
+  if (!doc.startViewTransition) {
+    update();
+    return;
+  }
+  // Only the plant collection morphs; the page itself stays put.
+  const root = document.documentElement;
+  root.dataset.vt = 'local';
+  const vt = doc.startViewTransition(() => flushSync(update));
+  vt.finished.finally(() => delete root.dataset.vt);
+}
+
+type PlantView = 'grid' | 'list';
+
+export default function HomeDashboard() {
+  const live = useLiveProduction(PLANTS);
+  const [view, setView] = useState<PlantView>('grid');
+
+  const plants = ORDERED_IDS.map((id) => PLANTS.find((p) => p.id === id)!);
+  const appliance = PLANTS.filter((p) => p.id !== 'ctrl');
+  const ctrl = PLANTS.find((p) => p.id === 'ctrl')!;
+
+  const totalPlan = sum(appliance.map((p) => p.mes.planToday));
+  const totalTargetNow = sum(appliance.map((p) => p.mes.targetNow));
+  const totalActual = sum(appliance.map((p) => live[p.id]));
+  const outputPct = (totalActual / totalPlan) * 100;
+  const timePct = (totalTargetNow / totalPlan) * 100;
+  const pacePct = (totalActual / totalTargetNow) * 100;
+  const pace =
+    pacePct >= 100
+      ? { label: '领先节奏', tone: 'ok', icon: TrendingUp }
+      : pacePct >= 98
+      ? { label: '节奏正常', tone: 'neutral', icon: Minus }
+      : { label: '落后节奏', tone: 'warn', icon: TrendingDown };
+  const PaceIcon = pace.icon;
+
+  const avgOee = sum(PLANTS.map((p) => p.mes.oeePct)) / PLANTS.length;
+  const avgFpy = sum(PLANTS.map((p) => p.mes.fpyPct)) / PLANTS.length;
+
+  const hourlyActual = HOURS.map((_, i) => sum(appliance.map((p) => p.mes.hourlyActual[i] ?? 0)));
+  const hourlyPlan = HOURS.map((_, i) => sum(appliance.map((p) => p.mes.hourlyPlan[i] ?? 0)));
+
+  const openAlerts = ANDON_ALERTS.filter((a) => a.level === 'warn').length;
+
+  const health = [
+    { key: '计划完成', value: outputPct, decimals: 1, color: 'var(--ring-1)', icon: Target, note: `日计划 ${totalPlan.toLocaleString()} 台` },
+    { key: '综合 OEE', value: avgOee, decimals: 1, color: 'var(--ring-2)', icon: Gauge, note: '目标 ≥ 95%' },
+    { key: '一次合格率', value: avgFpy, decimals: 2, color: 'var(--ring-3)', icon: BadgeCheck, note: '目标 ≥ 99.5%' },
+  ];
+
+  const stats = [
+    {
+      to: '/unit/ctrl',
+      icon: Cpu,
+      kicker: 'PCBA',
+      label: '电控板产量',
+      value: live.ctrl,
+      decimals: 0,
+      unit: '块',
+      sub: `计划 ${ctrl.mes.planToday.toLocaleString()} · 直供五厂`,
+    },
+    {
+      to: '/logistics?tab=outbound',
+      icon: PackageCheck,
+      kicker: 'Outbound',
+      label: '立库今日发运',
+      value: LOGISTICS_SUMMARY.outboundTodayUnits,
+      decimals: 0,
+      unit: '台',
+      sub: `准时率 ${LOGISTICS_SUMMARY.outboundOnTimePct}%`,
+    },
+    {
+      to: '/logistics?tab=internal',
+      icon: Bot,
+      kicker: 'AGV Fleet',
+      label: 'AGV 在线',
+      value: LOGISTICS_SUMMARY.agvOnline,
+      decimals: 0,
+      unit: `/ ${LOGISTICS_SUMMARY.agvTotal}`,
+      sub: `今日配送任务 ${LOGISTICS_SUMMARY.internalTasksToday} 单`,
+    },
+    {
+      to: '/logistics?tab=inbound',
+      icon: ArrowDownToLine,
+      kicker: 'Inbound',
+      label: '入厂准时率',
+      value: LOGISTICS_SUMMARY.inboundOnTimePct,
+      decimals: 1,
+      unit: '%',
+      sub: `今日到货 ${LOGISTICS_SUMMARY.inboundTodayCount} 车次`,
+    },
+  ];
 
   return (
-    <div style={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
-      <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }}>
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          fill="none"
-          stroke="var(--glass-subtle)"
-          strokeWidth={stroke}
-        />
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          fill="none"
-          stroke={color}
-          strokeWidth={stroke}
-          strokeLinecap="round"
-          strokeDasharray={c}
-          strokeDashoffset={offset}
-          style={{ transition: 'stroke-dashoffset 0.6s ease' }}
-        />
-      </svg>
-      <div
-        className="num"
-        style={{
-          position: 'absolute',
-          inset: 0,
-          display: 'grid',
-          placeItems: 'center',
-          fontSize: size >= 62 ? 13 : 11.5,
-          fontWeight: 700,
-          color: 'var(--ink)',
-        }}
-      >
-        {label ?? `${Math.round(clamped)}%`}
-      </div>
+    <div className="dash">
+      {/* ── Header ─────────────────────────────────────────── */}
+      <header className="dash-head reveal" style={stagger(0)}>
+        <div>
+          <div className="dash-date">
+            <span className="pulse-green" aria-hidden="true" />
+            <span className="kicker">Live</span>
+            <span>{todayLabel()} · 早班 08:00–16:00</span>
+          </div>
+          <h1 className="dash-title">总控大盘</h1>
+          <p className="dash-summary">
+            {PLANTS.length} 个制造单元在线运行
+            {openAlerts > 0 ? (
+              <>
+                ，<a href="#attention" className="dash-summary-warn">{openAlerts} 项事项需要关注</a>
+              </>
+            ) : (
+              '，暂无待处理事项'
+            )}
+            。
+          </p>
+        </div>
+        <div className="dash-actions">
+          <Link to="/unit/ctrl" viewTransition className="btn-glass">
+            <Cpu size={15} />
+            电控 SMT 孪生
+          </Link>
+          <Link to="/logistics" viewTransition className="btn-apple">
+            <Warehouse size={15} />
+            3D 立体库
+          </Link>
+        </div>
+      </header>
+
+      {/* ── Bento: output · health · stats ─────────────────── */}
+      <section className="bento">
+        <article className="tile hero-tile reveal" style={stagger(1)}>
+          <div className="tile-head">
+            <div>
+              <div className="kicker">Live output</div>
+              <div className="tile-label">今日整机产量</div>
+            </div>
+            <span className={`pace-pill pace-${pace.tone}`}>
+              <PaceIcon size={13} strokeWidth={2.4} />
+              {pace.label}
+            </span>
+          </div>
+
+          <div className="hero-figure num">
+            <AnimatedNumber value={totalActual} delay={150} className="hero-number" />
+            <span className="hero-unit">台</span>
+            <span className="hero-plan">/ {totalPlan.toLocaleString()} 计划</span>
+          </div>
+
+          <div className="pace">
+            <div className="pace-track">
+              <div className="pace-fill" style={{ transform: `scaleX(${outputPct / 100})` }} />
+              <div className="pace-marker" style={{ left: `${timePct}%` }} />
+            </div>
+            <div className="pace-legend">
+              <span>
+                产量进度 <b className="num">{outputPct.toFixed(1)}%</b>
+              </span>
+              <span>
+                班次时间 <b className="num">{timePct.toFixed(0)}%</b>
+              </span>
+              <span>
+                应达达成 <b className="num">{pacePct.toFixed(1)}%</b>
+              </span>
+            </div>
+          </div>
+
+          <AreaChart labels={HOURS} actual={hourlyActual} plan={hourlyPlan} unit="台/h" />
+        </article>
+
+        <article className="tile rings-tile reveal" style={stagger(2)}>
+          <div className="tile-head">
+            <div>
+              <div className="kicker">Health</div>
+              <div className="tile-label">集团运营健康度</div>
+            </div>
+          </div>
+          <div className="rings-body">
+            <ActivityRings rings={health.map(({ key, value, color }) => ({ key, value, color }))} size={176} />
+            <ul className="rings-legend">
+              {health.map((h, i) => {
+                const Icon = h.icon;
+                return (
+                  <li key={h.key}>
+                    <span className="rings-icon" style={{ color: h.color }}>
+                      <Icon size={16} strokeWidth={2.2} />
+                    </span>
+                    <span className="rings-name">{h.key}</span>
+                    <span className="rings-note">{h.note}</span>
+                    <span className="rings-val num">
+                      <AnimatedNumber value={h.value} decimals={h.decimals} delay={300 + i * 120} />
+                      <small>%</small>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </article>
+
+        {stats.map((s, i) => {
+          const Icon = s.icon;
+          return (
+            <Link key={s.label} to={s.to} viewTransition className="tile stat-tile reveal" style={stagger(3 + i)}>
+              <div className="stat-top">
+                <span className="icon-chip">
+                  <Icon size={17} strokeWidth={2} />
+                </span>
+                <ArrowUpRight size={16} className="tile-arrow" />
+              </div>
+              <div className="kicker">{s.kicker}</div>
+              <div className="tile-label">{s.label}</div>
+              <div className="stat-figure num">
+                <AnimatedNumber value={s.value} decimals={s.decimals} delay={250 + i * 80} className="stat-number" />
+                <span className="stat-unit">{s.unit}</span>
+              </div>
+              <div className="tile-sub">{s.sub}</div>
+            </Link>
+          );
+        })}
+      </section>
+
+      {/* ── Plants ────────────────────────────────────────── */}
+      <section className="dash-section">
+        <div className="section-head reveal" style={stagger(7)}>
+          <div>
+            <div className="kicker">Plants · {plants.length}</div>
+            <h2>工厂与车间</h2>
+          </div>
+          <div className="seg-bar" role="radiogroup" aria-label="视图">
+            <SegThumb />
+            <button
+              type="button"
+              role="radio"
+              aria-checked={view === 'grid'}
+              className={`seg-btn ${view === 'grid' ? 'active' : ''}`}
+              onClick={() => withTransition(() => setView('grid'))}
+            >
+              <LayoutGrid size={14} /> 网格
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={view === 'list'}
+              className={`seg-btn ${view === 'list' ? 'active' : ''}`}
+              onClick={() => withTransition(() => setView('list'))}
+            >
+              <List size={14} /> 列表
+            </button>
+          </div>
+        </div>
+
+        {view === 'grid' ? (
+          <div className="plant-grid">
+            {plants.map((p, i) => (
+              <PlantTile key={p.id} plant={p} actual={live[p.id]} index={i} />
+            ))}
+          </div>
+        ) : (
+          <div className="tile plant-list" role="table" aria-label="工厂与车间列表">
+            <div className="pl-row pl-headrow" role="row">
+              <span role="columnheader">工厂</span>
+              <span role="columnheader">趋势</span>
+              <span role="columnheader" className="pl-r">今日产量</span>
+              <span role="columnheader">计划进度</span>
+              <span role="columnheader" className="pl-r">OEE</span>
+              <span role="columnheader" className="pl-r">FPY</span>
+              <span role="columnheader" className="pl-r">齐套</span>
+              <span role="columnheader">状态</span>
+            </div>
+            {plants.map((p) => (
+              <PlantRow key={p.id} plant={p} actual={live[p.id]} />
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* ── Supply chain flow ─────────────────────────────── */}
+      <section className="dash-section">
+        <div className="section-head reveal" style={stagger(10)}>
+          <div>
+            <div className="kicker">Supply chain</div>
+            <h2>端到端供应链</h2>
+          </div>
+          <span className="section-note">从订单到全国发运</span>
+        </div>
+        <ol className="tile flow reveal" style={stagger(11)}>
+          {SUPPLY_CHAIN_FLOW.map((s, i) => {
+            const Icon = FLOW_ICONS[i] ?? ClipboardList;
+            return (
+              <li key={s.step} className="flow-step">
+                <span className="flow-node" aria-hidden="true">
+                  <Icon size={15} strokeWidth={2} />
+                </span>
+                <span className="kicker flow-sys">
+                  {s.step} · {s.sys}
+                </span>
+                <span className="flow-stage">{s.stage}</span>
+                <span className="flow-metric num">{s.metric}</span>
+                <span className="flow-sub">{s.sub}</span>
+              </li>
+            );
+          })}
+        </ol>
+      </section>
+
+      {/* ── Attention + digital twins ─────────────────────── */}
+      <section className="bento-bottom">
+        <div className="dash-section" id="attention">
+          <div className="section-head reveal" style={stagger(12)}>
+            <div>
+              <div className="kicker">Andon</div>
+              <h2>需要关注</h2>
+            </div>
+            <span className="section-note">
+              <Bell size={13} /> {openAlerts} 项进行中
+            </span>
+          </div>
+          <ul className="tile alerts reveal" style={stagger(13)}>
+            {ANDON_ALERTS.map((a) => (
+              <li key={a.id}>
+                <Link to={`/unit/${a.plantId}`} viewTransition className={`alert alert-${a.level}`}>
+                  <span className="alert-icon">
+                    {a.level === 'warn' ? <TriangleAlert size={16} /> : <CircleCheck size={16} />}
+                  </span>
+                  <span className="alert-body">
+                    <span className="alert-title">
+                      {FACTORIES[a.plantId].name} · {a.line}
+                      <em>{a.type}</em>
+                    </span>
+                    <span className="alert-desc">{a.desc}</span>
+                    <span className="alert-meta">
+                      {a.owner} · {a.sla}
+                    </span>
+                  </span>
+                  <ChevronRight size={16} className="alert-chevron" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="dash-section">
+          <div className="section-head reveal" style={stagger(12)}>
+            <div>
+              <div className="kicker">Digital twin</div>
+              <h2>数字孪生</h2>
+            </div>
+            <span className="section-note">3 个场景</span>
+          </div>
+          <div className="twins">
+            <Link to="/unit/ctrl" viewTransition className="twin reveal" style={stagger(13)}>
+              <img src="/covers/smt-twin.jpg" alt="" loading="lazy" />
+              <span className="twin-copy">
+                <span className="kicker twin-kicker">
+                  <Cpu size={12} /> 电控车间
+                </span>
+                <span className="twin-title">SMT 贴装全流程</span>
+                <span className="twin-sub">回流焊热场 · AOI · FCT</span>
+              </span>
+              <span className="twin-go" aria-hidden="true">
+                <ArrowUpRight size={16} />
+              </span>
+            </Link>
+            <Link to="/logistics" viewTransition className="twin reveal" style={stagger(14)}>
+              <img src="/covers/warehouse-twin.jpg" alt="" loading="lazy" />
+              <span className="twin-copy">
+                <span className="kicker twin-kicker">
+                  <Warehouse size={12} /> 智能物流
+                </span>
+                <span className="twin-title">中央立体库与发运</span>
+                <span className="twin-sub">21 排高架库 · 叉车 · 干线挂车</span>
+              </span>
+              <span className="twin-go" aria-hidden="true">
+                <ArrowUpRight size={16} />
+              </span>
+            </Link>
+            <Link to="/wastewater" viewTransition className="twin reveal" style={stagger(15)}>
+              <img src="/covers/wastewater-twin.webp" alt="" loading="lazy" />
+              <span className="twin-copy">
+                <span className="kicker twin-kicker"><Waves size={12} /> 公用工程</span>
+                <span className="twin-title">污水站</span>
+                <span className="twin-sub">物化处理 · 气浮排放 · 污泥脱水</span>
+              </span>
+              <span className="twin-go" aria-hidden="true"><ArrowUpRight size={16} /></span>
+            </Link>
+          </div>
+        </div>
+      </section>
     </div>
   );
 }
 
-function MiniSmoothWave({ values, color }: { values: number[]; color: string }) {
-  const min = Math.min(...values) * 0.92;
-  const max = Math.max(...values) * 1.04;
-  const span = Math.max(1, max - min);
-  const w = 220;
-  const h = 38;
-  const pts = values.map((v, i) => {
-    const x = (i / Math.max(1, values.length - 1)) * w;
-    const y = h - 5 - ((v - min) / span) * (h - 10);
-    return [x, y] as const;
-  });
+/** Shows a short "+n" chip whenever a live counter advances. */
+function useDeltaChip(actual: number) {
+  const prevRef = useRef(actual);
+  const [delta, setDelta] = useState<{ n: number; key: number } | null>(null);
+  useEffect(() => {
+    const diff = actual - prevRef.current;
+    prevRef.current = actual;
+    if (diff <= 0) return;
+    setDelta({ n: diff, key: Date.now() });
+    const t = window.setTimeout(() => setDelta(null), 1400);
+    return () => window.clearTimeout(t);
+  }, [actual]);
+  return delta;
+}
 
-  const pathD = pts
-    .map((p, i) => {
-      if (i === 0) return `M ${p[0]} ${p[1]}`;
-      const prev = pts[i - 1];
-      const cx = (prev[0] + p[0]) / 2;
-      return `C ${cx} ${prev[1]}, ${cx} ${p[1]}, ${p[0]} ${p[1]}`;
-    })
-    .join(' ');
-
-  const areaD = `${pathD} L ${w} ${h} L 0 ${h} Z`;
-  const gradId = `wg_${color.replace('#', '')}`;
-
+function StatusLabel({ warn, count }: { warn: boolean; count: number }) {
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', height: 38, display: 'block' }}>
-      <defs>
-        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={color} stopOpacity="0.24" />
-          <stop offset="100%" stopColor={color} stopOpacity="0.0" />
-        </linearGradient>
-      </defs>
-      <path d={areaD} fill={`url(#${gradId})`} />
-      <path d={pathD} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" />
-    </svg>
+    <span className={`plant-status ${warn ? 'is-warn' : 'is-ok'}`}>
+      <span className="plant-status-dot" />
+      {warn ? `${count} 项关注` : '运行平稳'}
+    </span>
   );
 }
 
-// Display in user's preferred logical order: 电器一厂、电器二厂、电器三厂、燃气工厂、净水机工厂、电控车间
-const ORDERED_IDS: PlantConfig['id'][] = ['elec1', 'elec2', 'elec3', 'gas', 'water', 'ctrl'];
-
-export default function HomeDashboard() {
-  const navigate = useNavigate();
-
-  const orderedPlants = ORDERED_IDS.map((id) => PLANTS.find((p) => p.id === id)!);
-  const appliancePlants = PLANTS.filter((p) => p.id !== 'ctrl');
-  const ctrlPlant = PLANTS.find((p) => p.id === 'ctrl')!;
-
-  const totalPlan = appliancePlants.reduce((s, p) => s + p.mes.planToday, 0);
-  const totalActual = appliancePlants.reduce((s, p) => s + p.mes.actualToday, 0);
-  const totalPct = (totalActual / totalPlan) * 100;
-  const ctrlPct = (ctrlPlant.mes.actualToday / ctrlPlant.mes.planToday) * 100;
-  const avgOee = (PLANTS.reduce((s, p) => s + p.mes.oeePct, 0) / PLANTS.length).toFixed(1);
-  const avgFpy = (PLANTS.reduce((s, p) => s + p.mes.fpyPct, 0) / PLANTS.length).toFixed(2);
-
-  // Group hourly aggregate curve
-  const hours = ['08:00', '09:00', '10:00', '11:00', '12:00', '13:00'];
-  const hourlyGroup = hours.map((_, idx) =>
-    appliancePlants.reduce((s, p) => s + (p.mes.hourlyActual[idx] ?? 0), 0),
-  );
+function PlantTile({ plant, actual, index }: { plant: PlantConfig; actual: number; index: number }) {
+  const { mes } = plant;
+  const pct = Math.min(100, (actual / mes.planToday) * 100);
+  const expectedPct = (mes.targetNow / mes.planToday) * 100;
+  const warn = mes.andonOpen > 0;
+  const Icon = PLANT_ICON[plant.id];
+  const delta = useDeltaChip(actual);
 
   return (
-    <>
-      {/* Hero Header */}
-      <section className="hero-head">
+    <Link to={`/unit/${plant.id}`} viewTransition className="tile plant reveal" style={stagger(8 + index * 0.5)}>
+      <div className="plant-top">
+        <span className="icon-chip">
+          <Icon size={17} strokeWidth={2} />
+        </span>
+        <StatusLabel warn={warn} count={mes.andonOpen} />
+      </div>
+
+      <div className="plant-name">{plant.name}</div>
+
+      <div className="plant-figure">
+        <div className="num">
+          <span className="plant-number-wrap">
+            <AnimatedNumber value={actual} delay={350 + index * 60} className="plant-number" />
+            {delta && (
+              <span key={delta.key} className="plant-delta">
+                +{delta.n}
+              </span>
+            )}
+          </span>
+          <span className="plant-unit">{mes.unit}</span>
+        </div>
+        <Sparkline values={mes.hourlyActual} color={warn ? 'var(--warn)' : 'var(--accent)'} delay={450 + index * 60} />
+      </div>
+
+      <div className="plant-bar" title={`应达 ${mes.targetNow.toLocaleString()} ${mes.unit}`}>
+        <div className={`plant-bar-fill ${warn ? 'is-warn' : ''}`} style={{ transform: `scaleX(${pct / 100})` }} />
+        <div className="plant-bar-marker" style={{ left: `${expectedPct}%` }} />
+      </div>
+      <div className="plant-plan num">
+        <span>计划 {mes.planToday.toLocaleString()}</span>
+        <span>达成 {mes.attainmentPct}%</span>
+      </div>
+
+      <dl className="plant-metrics">
         <div>
-          <div className="hero-eyebrow">
-            <Sparkles size={14} />
-            <span>FOTILE SUPPLY CHAIN AIoT · 实时总控大盘</span>
-          </div>
-          <h1 className="hero-title">各工厂整体产量与智能制造监控</h1>
-          <p className="hero-desc">
-            一屏统揽五大整机工厂与电控车间的当班产量达成、设备综合效率与品质物流状态，点击任意工厂可进入精细化看板与专属数字孪生。
-          </p>
+          <dt className="kicker">OEE</dt>
+          <dd className="num">{mes.oeePct}%</dd>
         </div>
-
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <Link to="/unit/ctrl" className="btn-glass">
-            <Cpu size={14} />
-            <span>电控 SMT 数字孪生</span>
-          </Link>
-          <Link to="/logistics" className="btn-apple">
-            <Truck size={14} />
-            <span>智能物流 3D 仓库</span>
-          </Link>
+        <div>
+          <dt className="kicker">FPY</dt>
+          <dd className="num">{mes.fpyPct}%</dd>
         </div>
-      </section>
-
-      {/* Top 4 Liquid-Glass Radial Gauge KPIs */}
-      <section className="grid-4 num">
-        <div className="lg-card ring-kpi">
-          <div className="kpi-meta">
-            <span className="kpi-name">五大整机厂实时产量</span>
-            <span className="kpi-num">{totalActual.toLocaleString()}</span>
-            <span className="kpi-sub">计划 {totalPlan.toLocaleString()} 台 · 达成 99.1%</span>
-          </div>
-          <RadialRing pct={totalPct} color="#0071e3" />
+        <div>
+          <dt className="kicker">Kitting</dt>
+          <dd className="num">{mes.kittingPct}%</dd>
         </div>
+      </dl>
+    </Link>
+  );
+}
 
-        <div
-          className="lg-card lg-card-interactive ring-kpi"
-          onClick={() => navigate('/unit/ctrl')}
-        >
-          <div className="kpi-meta">
-            <span className="kpi-name">电控车间 PCBA 产量</span>
-            <span className="kpi-num">{ctrlPlant.mes.actualToday.toLocaleString()}</span>
-            <span className="kpi-sub">
-              计划 {ctrlPlant.mes.planToday.toLocaleString()} 块 · 直供五厂
-            </span>
-          </div>
-          <RadialRing pct={ctrlPct} color="#e06d2b" />
-        </div>
+function PlantRow({ plant, actual }: { plant: PlantConfig; actual: number }) {
+  const { mes } = plant;
+  const pct = Math.min(100, (actual / mes.planToday) * 100);
+  const expectedPct = (mes.targetNow / mes.planToday) * 100;
+  const warn = mes.andonOpen > 0;
+  const Icon = PLANT_ICON[plant.id];
 
-        <div
-          className="lg-card lg-card-interactive ring-kpi"
-          onClick={() => navigate('/unit/quality')}
-        >
-          <div className="kpi-meta">
-            <span className="kpi-name">一次交检合格率 (FPY)</span>
-            <span className="kpi-num">{avgFpy}%</span>
-            <span className="kpi-sub">集团综合 OEE {avgOee}%</span>
-          </div>
-          <RadialRing pct={+avgFpy} color="#12a165" label="优" />
-        </div>
-
-        <div
-          className="lg-card lg-card-interactive ring-kpi"
-          onClick={() => navigate('/logistics')}
-        >
-          <div className="kpi-meta">
-            <span className="kpi-name">今日立体库发运总量</span>
-            <span className="kpi-num">
-              {LOGISTICS_SUMMARY.outboundTodayUnits.toLocaleString()}
-            </span>
-            <span className="kpi-sub">
-              准时率 {LOGISTICS_SUMMARY.outboundOnTimePct}% · 立库 {LOGISTICS_SUMMARY.wmsOccupancyPct}%
-            </span>
-          </div>
-          <RadialRing pct={LOGISTICS_SUMMARY.wmsOccupancyPct} color="#6366f1" />
-        </div>
-      </section>
-
-      {/* Main Centerpiece: 6 Factory Instrument Cards */}
-      <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div className="sec-head">
-          <h2 className="sec-title">六大制造工厂 / 车间实时产量与状态监控</h2>
-          <span className="sec-sub">点击任一卡片查看产线明细；电控车间已上线专属 PCB/SMT 三维数字孪生</span>
-        </div>
-
-        <div className="grid-3">
-          {orderedPlants.map((plant) => {
-            const pct = Math.min(100, (plant.mes.actualToday / plant.mes.planToday) * 100);
-            const isCtrl = plant.id === 'ctrl';
-            const ringColor = isCtrl
-              ? '#e06d2b'
-              : plant.mes.andonOpen > 0
-              ? '#d97706'
-              : '#0071e3';
-
-            return (
-              <article
-                key={plant.id}
-                className="lg-card lg-card-interactive pad-md"
-                onClick={() => navigate(`/unit/${plant.id}`)}
-                style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
-              >
-                <div className="sec-head" style={{ alignItems: 'flex-start' }}>
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
-                        {plant.name}
-                      </h3>
-                      {isCtrl && <span className="pill pill-warm">SMT 3D 孪生</span>}
-                    </div>
-                    <div style={{ fontSize: 12.5, color: 'var(--ink-3)', marginTop: 3 }}>
-                      {plant.category}
-                    </div>
-                  </div>
-
-                  <span
-                    className={`pill ${
-                      plant.mes.andonOpen > 0 ? 'pill-warn' : 'pill-ok'
-                    }`}
-                  >
-                    <span
-                      className={`dot ${
-                        plant.mes.andonOpen > 0 ? 'dot-warn' : 'dot-ok'
-                      }`}
-                    />
-                    {plant.mes.andonOpen > 0 ? '1 项协同' : '平稳运行'}
-                  </span>
-                </div>
-
-                {/* Output Dial + Big Number */}
-                <div
-                  className="num"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 12,
-                    padding: '12px 14px',
-                    borderRadius: 16,
-                    background: 'var(--glass-subtle)',
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>
-                      今日实时产量 / 主计划
-                    </div>
-                    <div style={{ marginTop: 4, display: 'flex', alignItems: 'baseline', gap: 6 }}>
-                      <span style={{ fontSize: 25, fontWeight: 700 }}>
-                        {plant.mes.actualToday.toLocaleString()}
-                      </span>
-                      <span style={{ fontSize: 12.5, color: 'var(--ink-3)' }}>
-                        / {plant.mes.planToday.toLocaleString()} {plant.mes.unit}
-                      </span>
-                    </div>
-                  </div>
-
-                  <RadialRing pct={pct} size={56} stroke={5} color={ringColor} />
-                </div>
-
-                {/* Silky Hourly Yield Wave */}
-                <div>
-                  <div
-                    className="num"
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      fontSize: 11,
-                      color: 'var(--ink-3)',
-                      marginBottom: 2,
-                    }}
-                  >
-                    <span>分时节拍趋势 (08:00–14:00)</span>
-                    <span>{plant.mes.activeLines}</span>
-                  </div>
-                  <MiniSmoothWave values={plant.mes.hourlyActual} color={ringColor} />
-                </div>
-
-                {/* Clean 3-Stat Footer */}
-                <div
-                  className="num"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    paddingTop: 10,
-                    borderTop: '1px solid var(--hairline)',
-                    fontSize: 12.5,
-                    color: 'var(--ink-2)',
-                  }}
-                >
-                  <span>达成 {plant.mes.attainmentPct}%</span>
-                  <span>OEE {plant.mes.oeePct}%</span>
-                  <span>齐套 {plant.mes.kittingPct}%</span>
-                  <ArrowRight size={14} style={{ color: 'var(--ink-3)' }} />
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Bottom Executive Strip: Group Hourly Curve + Quality & Logistics Portals */}
-      <section className="grid-2">
-        <div className="lg-card pad-md" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div className="sec-head">
-            <h3 className="sec-title" style={{ fontSize: 15.5 }}>
-              集团整机分时产能监控 (台/小时)
-            </h3>
-            <span className="pill pill-blue num">均值 1,264 台/h</span>
-          </div>
-
-          <div
-            className="num"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(6, minmax(0, 1fr))',
-              gap: 10,
-              marginTop: 4,
-            }}
-          >
-            {hours.map((h, i) => {
-              const val = hourlyGroup[i];
-              const barPct = Math.round((val / 1400) * 100);
-              return (
-                <div
-                  key={h}
-                  style={{
-                    padding: '12px 8px 10px',
-                    borderRadius: 14,
-                    background: 'var(--glass-subtle)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    gap: 8,
-                  }}
-                >
-                  <div
-                    style={{
-                      width: 14,
-                      height: 64,
-                      borderRadius: 999,
-                      background: 'rgba(15,23,42,0.06)',
-                      display: 'flex',
-                      alignItems: 'flex-end',
-                      overflow: 'hidden',
-                    }}
-                  >
-                    <div
-                      style={{
-                        width: '100%',
-                        height: `${barPct}%`,
-                        borderRadius: 999,
-                        background: 'linear-gradient(180deg, #3898ff, #0071e3)',
-                      }}
-                    />
-                  </div>
-                  <strong style={{ fontSize: 13 }}>{val}</strong>
-                  <span style={{ fontSize: 11, color: 'var(--ink-3)' }}>{h}</span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <Link
-            to="/unit/quality"
-            className="lg-card lg-card-interactive pad-md"
-            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flex: 1 }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-              <div
-                style={{
-                  width: 44,
-                  height: 44,
-                  borderRadius: 14,
-                  background: 'var(--ok-soft)',
-                  color: 'var(--ok)',
-                  display: 'grid',
-                  placeItems: 'center',
-                }}
-              >
-                <Award size={21} />
-              </div>
-              <div>
-                <div style={{ fontSize: 16, fontWeight: 650 }}>品质管理部 · 全链路质量门控</div>
-                <div style={{ fontSize: 12.5, color: 'var(--ink-2)', marginTop: 3 }} className="num">
-                  IQC 来料 99.42% · IPQC 制程 99.68% · OQC 出货抽检 99.96%
-                </div>
-              </div>
-            </div>
-            <ArrowRight size={16} style={{ color: 'var(--ink-3)' }} />
-          </Link>
-
-          <Link
-            to="/logistics"
-            className="lg-card lg-card-interactive pad-md"
-            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flex: 1 }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-              <div
-                style={{
-                  width: 44,
-                  height: 44,
-                  borderRadius: 14,
-                  background: 'var(--accent-soft)',
-                  color: 'var(--accent)',
-                  display: 'grid',
-                  placeItems: 'center',
-                }}
-              >
-                <Truck size={21} />
-              </div>
-              <div>
-                <div style={{ fontSize: 16, fontWeight: 650 }}>智能物流中心 · 1:1 三维立体库与发运</div>
-                <div style={{ fontSize: 12.5, color: 'var(--ink-2)', marginTop: 3 }} className="num">
-                  21 排高架库实时仿真 · 叉车液压举升与干线挂车装卸演示
-                </div>
-              </div>
-            </div>
-            <ArrowRight size={16} style={{ color: 'var(--ink-3)' }} />
-          </Link>
-        </div>
-      </section>
-    </>
+  return (
+    <Link to={`/unit/${plant.id}`} viewTransition className="pl-row" role="row">
+      <span className="pl-name" role="cell">
+        <span className="icon-chip icon-chip-sm">
+          <Icon size={15} strokeWidth={2} />
+        </span>
+        <b>{plant.name}</b>
+      </span>
+      <span role="cell">
+        <Sparkline values={mes.hourlyActual} width={80} height={26} color={warn ? 'var(--warn)' : 'var(--accent)'} />
+      </span>
+      <span className="pl-r num" role="cell">
+        <b className="pl-big">
+          <AnimatedNumber value={actual} duration={700} />
+        </b>
+        <small> / {mes.planToday.toLocaleString()}</small>
+      </span>
+      <span role="cell">
+        <span className="plant-bar plant-bar-sm">
+          <span className={`plant-bar-fill ${warn ? 'is-warn' : ''}`} style={{ transform: `scaleX(${pct / 100})` }} />
+          <span className="plant-bar-marker" style={{ left: `${expectedPct}%` }} />
+        </span>
+      </span>
+      <span className="pl-r num" role="cell">{mes.oeePct}%</span>
+      <span className="pl-r num" role="cell">{mes.fpyPct}%</span>
+      <span className="pl-r num" role="cell">{mes.kittingPct}%</span>
+      <span role="cell" className="pl-status">
+        <StatusLabel warn={warn} count={mes.andonOpen} />
+        <ChevronRight size={15} className="alert-chevron" />
+      </span>
+    </Link>
   );
 }

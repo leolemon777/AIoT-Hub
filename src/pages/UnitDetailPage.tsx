@@ -1,9 +1,12 @@
-import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { lazy, Suspense, useState } from 'react';
+import { Link, Navigate, useParams } from 'react-router-dom';
 import { ArrowRight, Award, Box, CheckCircle2, Cpu } from 'lucide-react';
 import { getPlant } from '../data/plants';
 import { QUALITY_CTQ_LIST, QUALITY_METRICS } from '../data/platformData';
-import SmtTwin3D from '../components/SmtTwin3D';
+import SegThumb from '../components/SegThumb';
+
+// Three.js only loads when the twin tab is opened.
+const SmtTwin3D = lazy(() => import('../components/SmtTwin3D'));
 
 export default function UnitDetailPage() {
   const { unitId } = useParams<{ unitId: string }>();
@@ -90,6 +93,7 @@ export default function UnitDetailPage() {
 
   // Factory / Electronic Control Workshop
   const plant = getPlant(unitId);
+  if (!plant) return <Navigate to="/" replace />;
   const isCtrl = plant.id === 'ctrl';
 
   return (
@@ -100,11 +104,12 @@ export default function UnitDetailPage() {
             <span>{plant.code} · {plant.enName}</span>
           </div>
           <h1 className="hero-title">{plant.name}</h1>
-          <p className="hero-desc">{plant.coreProducts} — {plant.twinSummary}</p>
+          <p className="hero-desc">{isCtrl && `${plant.coreProducts} — `}{plant.twinSummary}</p>
         </div>
 
         {isCtrl && (
           <div className="seg-bar">
+            <SegThumb />
             <button
               type="button"
               className={`seg-btn ${ctrlTab === 'twin' ? 'active' : ''}`}
@@ -160,7 +165,11 @@ export default function UnitDetailPage() {
       </section>
 
       {/* Electronic Control Workshop: Bespoke 3D SMT / PCB Digital Twin */}
-      {isCtrl && ctrlTab === 'twin' && <SmtTwin3D />}
+      {isCtrl && ctrlTab === 'twin' && (
+        <Suspense fallback={<div className="tw-stage tw-stage-loading" aria-busy="true" />}>
+          <SmtTwin3D />
+        </Suspense>
+      )}
 
       {/* Work Orders & Station Data (Always shown for 5 appliance plants, or when MES tab selected on ctrl) */}
       {(!isCtrl || ctrlTab === 'mes') && (

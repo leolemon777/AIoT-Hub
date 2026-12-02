@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { CheckCircle2, ShieldCheck, Sparkles, Wrench } from 'lucide-react';
 import { PLANTS } from '../data/plants';
 import { KAIZEN_PROJECTS, KAIZEN_SUMMARY } from '../data/platformData';
+import SegThumb from '../components/SegThumb';
 
 export default function ImprovementModulePage() {
   const { modKey } = useParams<{ modKey: string }>();
@@ -56,6 +57,7 @@ export default function ImprovementModulePage() {
         </section>
 
         <div className="seg-bar" style={{ alignSelf: 'flex-start', flexWrap: 'wrap' }}>
+          <SegThumb />
           <button
             type="button"
             className={`seg-btn ${plantFilter === 'all' ? 'active' : ''}`}
@@ -82,7 +84,7 @@ export default function ImprovementModulePage() {
               <article key={z.id} className="lg-card pad-md" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div className="sec-head">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span className="pill pill-blue">{z.plantName}</span>
+                    <span className="pill pill-neutral">{z.plantName}</span>
                     <span className="pill pill-neutral">{z.category}</span>
                   </div>
                   <span className={`pill ${safe ? 'pill-ok' : 'pill-warn'}`}>
@@ -187,7 +189,7 @@ export default function ImprovementModulePage() {
             <article key={st.id} className="lg-card pad-md" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div className="sec-head">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span className="pill pill-warm">{st.plantName}</span>
+                  <span className="pill pill-neutral">{st.plantName}</span>
                   <span className="num" style={{ fontSize: 12, color: 'var(--ink-3)' }}>{st.id}</span>
                 </div>
                 <span className="pill pill-ok">{st.costLevel}</span>
@@ -309,7 +311,7 @@ export default function ImprovementModulePage() {
           <article key={kp.code} className="lg-card pad-md" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div className="sec-head">
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span className="pill pill-blue">{kp.weekTag}</span>
+                <span className="pill pill-neutral num">{kp.weekTag}</span>
                 <span className="pill pill-neutral">{kp.plantName}</span>
               </div>
               <span className={`pill ${kp.status === 'promoted' ? 'pill-ok' : 'pill-warm'}`}>

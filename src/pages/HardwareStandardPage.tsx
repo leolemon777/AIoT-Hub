@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { Camera, Cpu, Power } from 'lucide-react';
 import { CAMERA_CATALOG, CameraCatalogItem, PLANTS } from '../data/plants';
 import { IO_NAMING_RULES, PLC_STANDARDS, VISION_STANDARDS } from '../data/platformData';
+import SegThumb from '../components/SegThumb';
 
 type FeatureType = CameraCatalogItem['bestFor'][number];
 
@@ -185,6 +186,7 @@ export default function HardwareStandardPage() {
             <div>
               <div style={{ fontSize: 12.5, color: 'var(--ink-2)', marginBottom: 8 }}>采图运动状态</div>
               <div className="seg-bar">
+                <SegThumb />
                 <button
                   type="button"
                   className={`seg-btn ${!isMoving ? 'active' : ''}`}
@@ -348,6 +350,7 @@ export default function HardwareStandardPage() {
           </div>
 
           <div className="seg-bar" style={{ flexWrap: 'wrap' }}>
+            <SegThumb />
             {PLANTS.map((p, idx) => (
               <button
                 key={p.id}

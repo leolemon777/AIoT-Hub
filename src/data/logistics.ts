@@ -1,3 +1,5 @@
+import { FACTORIES } from './factories';
+
 // 制造业供应链物流中心结构化数据（入厂物流 SRM / 厂内物流 AGV&电控内配 / 仓储与出厂发运 WMS&TMS）
 
 export interface InboundDelivery {
@@ -58,7 +60,7 @@ export const INBOUND_DELIVERIES: InboundDelivery[] = [
     asnNo: 'ASN-261201-01',
     supplier: '宁波精锻阀业',
     material: '嵌入式燃气灶精锻铜阀体总成',
-    targetPlant: '燃气工厂',
+    targetPlant: FACTORIES.gas.name,
     dock: '1号月台',
     eta: '已靠台卸货',
     qty: '2,400 套',
@@ -67,8 +69,8 @@ export const INBOUND_DELIVERIES: InboundDelivery[] = [
   {
     asnNo: 'ASN-261201-02',
     supplier: '华东微晶玻璃科技',
-    material: '玥影灰钢化微晶面板',
-    targetPlant: '电器二厂',
+    material: '油烟机钢化玻璃导烟板',
+    targetPlant: FACTORIES.elec3.name,
     dock: '4号月台',
     eta: '已入线边仓',
     qty: '1,200 片',
@@ -78,7 +80,7 @@ export const INBOUND_DELIVERIES: InboundDelivery[] = [
     asnNo: 'ASN-261201-03',
     supplier: '慈溪精密注塑件厂',
     material: '高能气泡洗碗机文丘里喷淋臂',
-    targetPlant: '电器三厂',
+    targetPlant: FACTORIES.elec2.name,
     dock: '5号月台',
     eta: '预计 28 分钟到厂',
     qty: '1,800 套',
@@ -88,7 +90,7 @@ export const INBOUND_DELIVERIES: InboundDelivery[] = [
     asnNo: 'ASN-261201-04',
     supplier: '宝钢不锈钢加工中心',
     material: '304 拉丝不锈钢卷料 (0.8mm)',
-    targetPlant: '电器一厂',
+    targetPlant: FACTORIES.elec1.name,
     dock: '2号月台',
     eta: '在途 · 预计 14:30',
     qty: '18.5 吨',
@@ -98,7 +100,7 @@ export const INBOUND_DELIVERIES: InboundDelivery[] = [
     asnNo: 'ASN-261201-05',
     supplier: '食品级膜材供应链',
     material: 'NSP 选择性过滤复合膜卷',
-    targetPlant: '净水机工厂',
+    targetPlant: FACTORIES.water.name,
     dock: '洁净收货口',
     eta: '已入洁净仓',
     qty: '1,600 支',
@@ -119,7 +121,7 @@ export const INTERNAL_TRANSFERS: InternalTransfer[] = [
   {
     taskId: 'AGV-1045',
     route: '电控车间 PCBA 仓 → 燃气工厂 灶具一线',
-    cargo: '脉冲点火器与恒温主控板 (80 块/笼)',
+    cargo: '燃气灶脉冲点火器与点火主控板 (80 块/笼)',
     carrier: '潜伏式 AGV-14',
     cadence: '每 2h 看板拉动',
     progressPct: 100,
@@ -127,7 +129,7 @@ export const INTERNAL_TRANSFERS: InternalTransfer[] = [
   },
   {
     taskId: 'AGV-1049',
-    route: '线边超市 → 净水机工厂 洁净一线',
+    route: '线边超市 → 净水工厂 洁净一线',
     cargo: '集成水路板与食品级快接件',
     carrier: '洁净室 AMR-03',
     cadence: '缺料光电自动触发',
@@ -201,7 +203,7 @@ export const OUTBOUND_WAVES: OutboundWave[] = [
   {
     waveNo: 'WV-1201-01',
     destination: '华东区域中心仓（杭州/上海）',
-    products: '烟机 F3 · 集成烹饪中心 · 净水机',
+    products: '烟机 F3 · 蒸烤微一体机 · 净水机',
     units: 2180,
     dock: '发运 A1–A3 口',
     vehicle: '9.6m 厢式干线 × 4 车',
@@ -210,7 +212,7 @@ export const OUTBOUND_WAVES: OutboundWave[] = [
   {
     waveNo: 'WV-1201-02',
     destination: '华北区域中心仓（北京/天津）',
-    products: '燃气灶具 · 零冷水燃热 · 洗碗机',
+    products: '燃气灶具 · 洗碗机',
     units: 1860,
     dock: '发运 A5–A6 口',
     vehicle: '13.5m 干线挂车 × 3 车',

@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ArrowDownToLine, PackageCheck, Repeat, Truck } from 'lucide-react';
 import {
@@ -7,7 +8,10 @@ import {
   OUTBOUND_WAVES,
   WAREHOUSE_ZONES,
 } from '../data/logistics';
-import CrateTwin3D from '../components/CrateTwin3D';
+import SegThumb from '../components/SegThumb';
+
+// Three.js only loads when the twin tab is opened.
+const CrateTwin3D = lazy(() => import('../components/CrateTwin3D'));
 
 type LogisticsTab = 'twin' | 'inbound' | 'internal' | 'outbound';
 
@@ -34,6 +38,7 @@ export default function LogisticsPage() {
         </div>
 
         <div className="seg-bar" role="tablist">
+          <SegThumb />
           <button
             type="button"
             className={`seg-btn ${activeTab === 'twin' ? 'active' : ''}`}
@@ -66,7 +71,11 @@ export default function LogisticsPage() {
       </header>
 
       {/* 1:1 CrateOS-Grade Warehouse 3D Digital Twin */}
-      {activeTab === 'twin' && <CrateTwin3D mode="warehouse" />}
+      {activeTab === 'twin' && (
+        <Suspense fallback={<div className="tw-stage tw-stage-loading" aria-busy="true" />}>
+          <CrateTwin3D />
+        </Suspense>
+      )}
 
       {activeTab !== 'twin' && (
         <section className="grid-4 num">

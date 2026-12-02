@@ -1,3 +1,5 @@
+import { FACTORIES } from './factories';
+
 // 方太供应链 AIoT — 品质管理部、精益改善周 (Kaizen) 与集团工业硬件标准规范资料库
 
 export interface QualityMetric {
@@ -52,7 +54,7 @@ export const QUALITY_METRICS: QualityMetric[] = [
 export const QUALITY_CTQ_LIST: QualityCtqItem[] = [
   {
     id: 'CTQ-01',
-    plantName: '燃气工厂',
+    plantName: FACTORIES.gas.name,
     processName: '燃气总成双通道差压气密测试',
     ctqSpec: '泄漏率 ≤ 0.02 Pa/s (保压 15s)',
     cpk: 1.82,
@@ -61,7 +63,7 @@ export const QUALITY_CTQ_LIST: QualityCtqItem[] = [
   },
   {
     id: 'CTQ-02',
-    plantName: '电器一厂',
+    plantName: FACTORIES.elec1.name,
     processName: '直流变频风机蜗壳法兰紧固扭矩',
     ctqSpec: '2.20 ± 0.15 N·m · 角度监控',
     cpk: 1.69,
@@ -70,7 +72,7 @@ export const QUALITY_CTQ_LIST: QualityCtqItem[] = [
   },
   {
     id: 'CTQ-03',
-    plantName: '电器一厂',
+    plantName: FACTORIES.elec1.name,
     processName: '烟机背部挂板孔系三维位置度',
     ctqSpec: '孔心公差 ± 0.30 mm',
     cpk: 1.41,
@@ -79,7 +81,7 @@ export const QUALITY_CTQ_LIST: QualityCtqItem[] = [
   },
   {
     id: 'CTQ-04',
-    plantName: '净水机工厂',
+    plantName: FACTORIES.water.name,
     processName: '集成水路板超声波焊接熔深与水锤',
     ctqSpec: '熔深 0.82±0.05mm · 1.6MPa 脉冲零渗漏',
     cpk: 1.76,
@@ -122,7 +124,7 @@ export const KAIZEN_PROJECTS: KaizenProject[] = [
   {
     code: 'KZ-2026-W47',
     weekTag: '第 47 期改善周',
-    plantName: '电器一厂',
+    plantName: FACTORIES.elec1.name,
     title: '超薄近吸油烟机总装一线瓶颈工位动作拆解与线平衡改善',
     leader: '精益推进办 · 林志远',
     beforeMetric: '产线平衡率 81.2% · 瓶颈节拍 28.4s',
@@ -146,7 +148,7 @@ export const KAIZEN_PROJECTS: KaizenProject[] = [
   {
     code: 'KZ-2026-W45',
     weekTag: '第 45 期改善周',
-    plantName: '燃气工厂',
+    plantName: FACTORIES.gas.name,
     title: '精锻铜阀体上料至气密测试岛“一个流”单元化重排',
     leader: '燃气制造部 · 陈立',
     beforeMetric: '在制品积压 180 件 · 搬运距离 42m',
@@ -158,7 +160,7 @@ export const KAIZEN_PROJECTS: KaizenProject[] = [
   {
     code: 'KZ-2026-W48',
     weekTag: '第 48 期改善周',
-    plantName: '电器三厂',
+    plantName: FACTORIES.elec2.name,
     title: '洗碗机不锈钢内胆淋水测试残水快速排空与节拍压缩',
     leader: '嵌洗装备组 · 孙浩',
     beforeMetric: '抽干等待耗时 19.0s',

@@ -2,999 +2,1228 @@ import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
   Activity,
+  AlertTriangle,
+  Archive,
+  Bot,
+  Boxes,
   Cpu,
-  Info,
-  Pause,
-  Play,
-  SkipBack,
+  Eye,
+  Flame,
+  Layers,
+  Route,
+  ShieldCheck,
   Thermometer,
+  type LucideIcon,
 } from 'lucide-react';
+import { createTwinEngine, type TwinEngine, type ViewPreset } from '../twin/engine';
+import {
+  buildPerson,
+  buildRobot,
+  buildTower,
+  canvasTexture,
+  clamp,
+  contactShadow,
+  dampAngle,
+  damp,
+  easeInOut,
+  flowTexture,
+  heatColor,
+  heatTexture,
+  lerp,
+  proxy,
+  rbox,
+  ribbonGeometry,
+  roundedLoop,
+  roundRectPath,
+  setFade,
+  std,
+  type Tower,
+  type TowerState,
+  type Vec3,
+} from '../twin/kit';
+import TwinShell, {
+  HudBar,
+  HudRow,
+  HudSection,
+  HudSeg,
+  HudStat,
+  InspectorCard,
+  MiniBars,
+  useTwinHud,
+  wallClock,
+  type InspectorProps,
+  type Tone,
+  type TwinLabel,
+} from '../twin/TwinShell';
 
-type SmtOverlay = 'none' | 'thermal' | 'amr' | 'esd';
+/* ==========================================================================
+   Line definition
+   ========================================================================== */
 
-interface Preset {
-  key: string;
-  label: string;
-  pos: [number, number, number];
-  look: [number, number, number];
+type Overlay = 'none' | 'thermal' | 'amr' | 'esd';
+type Kind = 'loader' | 'printer' | 'spi' | 'mounter' | 'reflow' | 'aoi' | 'coater' | 'fct' | 'unloader';
+
+interface Station {
+  kind: Kind;
+  code: string;
+  name: string;
+  x: number;
+  len: number;
+  depth: number;
 }
 
-const SMT_VIEWS: Preset[] = [
-  { key: 'overview', label: '车间全景', pos: [-34, 34, 52], look: [1, 1.2, 2] },
-  { key: 'mounter', label: '高速贴片机群', pos: [-14, 15, 28], look: [-8, 1.5, 2] },
-  { key: 'reflow', label: '十温区回流焊', pos: [4, 16, 29], look: [6, 1.6, 2] },
-  { key: 'aoi_fct', label: '3D AOI 与 FCT', pos: [24, 15, 27], look: [19, 1.4, 2] },
-  { key: 'kitting', label: 'MSD 电子备料区', pos: [-26, 20, -28], look: [-6, 1.5, -14] },
+const STATIONS: Station[] = [
+  { kind: 'loader', code: 'LD', name: '上板机', x: -25.0, len: 1.5, depth: 1.35 },
+  { kind: 'printer', code: 'PRT', name: '锡膏印刷机', x: -21.8, len: 2.3, depth: 1.85 },
+  { kind: 'spi', code: 'SPI', name: '3D SPI 锡膏检测', x: -18.5, len: 2.3, depth: 1.85 },
+  { kind: 'mounter', code: 'NPM-A', name: '高速贴片机 A', x: -12.2, len: 4.8, depth: 2.1 },
+  { kind: 'mounter', code: 'NPM-B', name: '高速贴片机 B', x: -5.6, len: 4.8, depth: 2.1 },
+  { kind: 'reflow', code: 'RFL', name: '十温区氮气回流焊', x: 5.8, len: 9.8, depth: 2.0 },
+  { kind: 'aoi', code: 'AOI', name: '3D AOI 光学检测', x: 14.6, len: 2.4, depth: 1.85 },
+  { kind: 'coater', code: 'CC', name: '选择性三防涂覆', x: 18.4, len: 2.3, depth: 1.8 },
+  { kind: 'fct', code: 'FCT', name: 'FCT 针床功能测试', x: 22.2, len: 2.4, depth: 1.75 },
+  { kind: 'unloader', code: 'UL', name: '收板机', x: 25.4, len: 1.5, depth: 1.35 },
 ];
 
-const ZONE_LABELS: { id: string; label: string; pos: [number, number, number] }[] = [
-  { id: 'spi', label: '锡膏印刷 & 3D SPI', pos: [-20, 3.8, -8] },
-  { id: 'npm', label: '高速贴片机群 (98,000 CPH)', pos: [-8, 4.1, 0] },
-  { id: 'oven', label: '十温区充氮回流焊 (246.5°C)', pos: [6.5, 4.3, 0] },
-  { id: 'aoi', label: '3D AOI & FCT 针床测试', pos: [19.5, 3.8, 8] },
-  { id: 'msd', label: 'ESD 防静电飞达备料区', pos: [0, 4.2, -16.5] },
+const LINES = [
+  { id: 'L1', code: 'SMT-01', z: -8.6, product: 'FOC 变频驱动板', takt: 2.5, oee: 93.8, share: 0.35 },
+  { id: 'L2', code: 'SMT-02', z: 0, product: '蒸烤微温控板', takt: 2.8, oee: 91.2, share: 0.31 },
+  { id: 'L3', code: 'SMT-03', z: 8.6, product: '嵌入式电源板', takt: 2.65, oee: 94.6, share: 0.34 },
 ];
 
-function formatClock(mins: number): string {
-  const sec = Math.floor((480 + mins) * 60);
-  const hh = Math.floor(sec / 3600) % 24;
-  const mm = Math.floor((sec % 3600) / 60);
-  const ss = sec % 60;
-  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
-}
+const ALERT_ID = 'L2-NPM-B';
+const ZONES = [150, 168, 178, 186, 195, 212, 236, 246.5, 182, 96];
+const zoneRgb = (t: number) => heatColor(clamp((t - 80) / 170, 0, 1));
+const zoneCss = (t: number) => {
+  const [r, g, b] = zoneRgb(t);
+  return `rgb(${r | 0}, ${g | 0}, ${b | 0})`;
+};
 
-function createCleanroomFloorTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 2048;
-  c.height = 1024;
-  const ctx = c.getContext('2d')!;
+const VIEWS: ViewPreset[] = [
+  { key: 'overview', label: '车间全景', pos: [-30, 50, 61], look: [0, 0, 0.5] },
+  { key: 'print', label: '印刷 · SPI', pos: [-33, 12, 16], look: [-20.4, 1, 0] },
+  { key: 'mount', label: '贴片机群', pos: [-19.5, 13, 18.5], look: [-8.9, 1, 0] },
+  { key: 'reflow', label: '回流焊', pos: [-3, 15, 20], look: [6, 1, 0] },
+  { key: 'test', label: 'AOI · FCT', pos: [31, 13, 17], look: [19.5, 1, 0] },
+  { key: 'kitting', label: 'MSD 备料', pos: [-11, 14, -0.5], look: [-1, 1.2, -15.5] },
+];
 
-  // Luminous Cleanroom ESD Pearl-Mint Concrete
-  ctx.fillStyle = '#EEF2F5';
-  ctx.fillRect(0, 0, c.width, c.height);
+const LABELS: (TwinLabel & { pos: Vec3 })[] = [
+  { id: 'print', code: 'PRT', text: '锡膏印刷 · 3D SPI', pos: [-20.1, 1.95, -8.6] },
+  { id: 'mount', code: 'NPM', text: '高速贴片 98,400 CPH', pos: [-8.9, 2.05, -8.6] },
+  { id: 'reflow', code: 'RFL', text: '十温区回流 246.5°C', pos: [5.8, 2.4, -8.6] },
+  { id: 'test', code: 'AOI', text: '3D AOI · FCT 测试', pos: [18.4, 2.2, -8.6] },
+  { id: 'msd', code: 'MSD', text: '防潮柜 · 飞达备料', pos: [-2, 2.3, -16.6] },
+  { id: 'alert', code: 'SMT-02', text: '贴片机 B · 飞达缺料', pos: [-5.6, 2.15, 0], tone: 'warn' },
+];
 
-  // Subtle cleanroom anti-static grid tiles
-  ctx.strokeStyle = '#E1E7EE';
-  ctx.lineWidth = 1.5;
-  for (let x = 0; x <= c.width; x += 64) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, c.height);
-    ctx.stroke();
-  }
-  for (let y = 0; y <= c.height; y += 64) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(c.width, y);
-    ctx.stroke();
-  }
+const SPEEDS = [1, 6, 60, 240] as const;
+const SPEED_MULT: Record<number, number> = { 1: 0.4, 6: 1, 60: 2.6, 240: 4.8 };
 
-  // Yellow ESD Safety Boundary Corridors around the 3 SMT Lines
-  ctx.strokeStyle = '#EAB308';
-  ctx.lineWidth = 4;
-  [265, 512, 758].forEach((ly, idx) => {
-    ctx.strokeRect(140, ly - 92, 1768, 184);
-    ctx.fillStyle = '#7B8494';
-    ctx.font = '700 26px Inter, sans-serif';
-    ctx.fillText(`SMT-0${idx + 1}`, 76, ly + 8);
+const AMR_TASKS = ['空料框回收 → SMT-01 上板机', '成品料框 → 五厂总装线边', '飞达补料 → SMT-02 贴片机 B'];
+
+/* ==========================================================================
+   Procedural textures
+   ========================================================================== */
+
+function pcbTexture(stage: 0 | 1 | 2) {
+  return canvasTexture(256, 208, (ctx, W, H) => {
+    ctx.fillStyle = '#0b6b46';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#d8b24c';
+    ctx.fillRect(0, 0, W, 9);
+    ctx.fillRect(0, H - 9, W, 9);
+    ctx.fillStyle = '#efd99a';
+    [
+      [14, 20],
+      [W - 14, H - 20],
+    ].forEach(([x, y]) => {
+      ctx.beginPath();
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    const pad = stage === 0 ? '#d4ae4a' : '#c6cbd3';
+    [
+      [18, 20],
+      [134, 20],
+      [18, 110],
+      [134, 110],
+    ].forEach(([x, y]) => {
+      ctx.strokeStyle = 'rgba(255,255,255,0.32)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x, y, 104, 78);
+      ctx.strokeStyle = 'rgba(150, 220, 175, 0.28)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 5; i++) {
+        ctx.beginPath();
+        ctx.moveTo(x + 8, y + 52 + i * 4);
+        ctx.lineTo(x + 56, y + 52 + i * 4);
+        ctx.lineTo(x + 60, y + 70);
+        ctx.stroke();
+      }
+      ctx.fillStyle = pad;
+      for (let i = 0; i < 6; i++) {
+        ctx.fillRect(x + 12 + i * 7, y + 9, 4, 6);
+        ctx.fillRect(x + 12 + i * 7, y + 39, 4, 6);
+      }
+      for (let i = 0; i < 4; i++) ctx.fillRect(x + 66 + i * 9, y + 52, 5, 9);
+      ctx.fillRect(x + 64, y + 12, 30, 24);
+      if (stage === 2) {
+        ctx.fillStyle = '#1a1d23';
+        ctx.fillRect(x + 11, y + 15, 40, 24);
+        ctx.fillStyle = '#2b2f37';
+        ctx.fillRect(x + 63, y + 11, 32, 26);
+        ctx.fillStyle = '#8f6c42';
+        for (let i = 0; i < 4; i++) ctx.fillRect(x + 66 + i * 9, y + 53, 5, 7);
+        ctx.fillStyle = '#d4d8de';
+        ctx.beginPath();
+        ctx.arc(x + 26, y + 62, 7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
   });
-
-  // AMR Magnetic / QR Navigation Corridor at Front
-  ctx.save();
-  ctx.setLineDash([16, 12]);
-  ctx.strokeStyle = '#60A5FA';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(120, 925);
-  ctx.lineTo(1928, 925);
-  ctx.stroke();
-  ctx.restore();
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
-  return tex;
 }
 
-function createPcbPanelTexture(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 192;
-  const ctx = c.getContext('2d')!;
+function floorTexture() {
+  return canvasTexture(
+    2048,
+    1216,
+    (ctx, W, H) => {
+      const sx = W / 64;
+      const sz = H / 38;
+      const X = (x: number) => (x + 32) * sx;
+      const Z = (z: number) => (z + 19) * sz;
+      ctx.fillStyle = '#f2f3f5';
+      ctx.fillRect(0, 0, W, H);
 
-  // Authentic Emerald-Green Solder Mask PCB Panel (2×2 array)
-  ctx.fillStyle = '#0D7A4E';
-  ctx.fillRect(0, 0, 256, 192);
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.045)';
+      ctx.lineWidth = 1;
+      for (let x = -32; x <= 32; x += 1.2) {
+        ctx.beginPath();
+        ctx.moveTo(X(x), 0);
+        ctx.lineTo(X(x), H);
+        ctx.stroke();
+      }
+      for (let z = -19; z <= 19; z += 1.2) {
+        ctx.beginPath();
+        ctx.moveTo(0, Z(z));
+        ctx.lineTo(W, Z(z));
+        ctx.stroke();
+      }
 
-  // Gold ENIG edge rails & fiducials
-  ctx.strokeStyle = '#EAB308';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(6, 6, 244, 180);
+      // Work cells around each line
+      LINES.forEach((l) => {
+        roundRectPath(ctx, X(-26.7), Z(l.z - 2.3), 53.4 * sx, 4.6 * sz, 16);
+        ctx.fillStyle = 'rgba(10, 132, 255, 0.04)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(10, 132, 255, 0.22)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      });
 
-  // 4 Sub-boards with black IC packages & gold copper pads
-  [
-    [22, 20],
-    [136, 20],
-    [22, 102],
-    [136, 102],
-  ].forEach(([bx, by]) => {
-    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(bx, by, 96, 68);
+      // Walkway borders + AMR lane
+      ctx.strokeStyle = 'rgba(242, 182, 54, 0.85)';
+      ctx.lineWidth = 3;
+      roundRectPath(ctx, X(-29.6), Z(-13.4), 59.2 * sx, 28.8 * sz, 3.4 * sx);
+      ctx.stroke();
+      roundRectPath(ctx, X(-27.6), Z(-11.4), 55.2 * sx, 24.8 * sz, 1.4 * sx);
+      ctx.stroke();
+      ctx.setLineDash([16, 12]);
+      ctx.strokeStyle = 'rgba(10, 132, 255, 0.4)';
+      ctx.lineWidth = 2.5;
+      roundRectPath(ctx, X(-28.6), Z(-12.4), 57.2 * sx, 26.8 * sz, 2.4 * sx);
+      ctx.stroke();
+      ctx.setLineDash([]);
 
-    // Main MCU & FOC IGBT Power Module
-    ctx.fillStyle = '#1E2430';
-    ctx.fillRect(bx + 14, by + 14, 28, 28);
-    ctx.fillRect(bx + 54, by + 12, 30, 20);
+      // MSD kitting zone hatch
+      ctx.save();
+      roundRectPath(ctx, X(-24.4), Z(-18.4), 48.8 * sx, 4.3 * sz, 10);
+      ctx.clip();
+      ctx.strokeStyle = 'rgba(48, 120, 200, 0.08)';
+      ctx.lineWidth = 6;
+      for (let x = X(-26); x < X(26); x += 22) {
+        ctx.beginPath();
+        ctx.moveTo(x, Z(-18.4));
+        ctx.lineTo(x + 60, Z(-14.1));
+        ctx.stroke();
+      }
+      ctx.restore();
 
-    // Gold SMD pads & capacitor banks
-    ctx.fillStyle = '#FACC15';
-    for (let px = 0; px < 4; px++) {
-      ctx.fillRect(bx + 14 + px * 8, by + 48, 5, 10);
-      ctx.fillRect(bx + 56 + px * 8, by + 40, 4, 8);
+      ctx.fillStyle = 'rgba(70, 76, 88, 0.5)';
+      ctx.font = '600 30px -apple-system, "SF Pro Display", "PingFang SC", sans-serif';
+      LINES.forEach((l) => ctx.fillText(l.code, X(-26.2), Z(l.z - 1.35)));
+      ctx.font = '500 20px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.fillStyle = 'rgba(70, 76, 88, 0.42)';
+      ctx.fillText('AMR LANE  ·  1.2 m/s', X(-26.4), Z(14.0));
+      ctx.fillText('MSD · ESD KITTING', X(-23.8), Z(-14.6));
+    },
+    { aniso: 8 },
+  );
+}
+
+/* ==========================================================================
+   Scene construction
+   ========================================================================== */
+
+interface MachineRef {
+  id: string;
+  line: number;
+  st: number;
+  tower: Tower;
+  state: TowerState;
+}
+
+interface SmtScene {
+  machines: Map<string, MachineRef>;
+  amrPhase: (i: number) => 'moving' | 'docked';
+  tick: (dt: number, t: number, mult: number) => void;
+  setOverlay: (o: Overlay) => void;
+}
+
+function place<T extends THREE.Object3D>(obj: T, x: number, y: number, z: number, shadow = false): T {
+  obj.position.set(x, y, z);
+  if (shadow) {
+    obj.castShadow = true;
+    obj.receiveShadow = true;
+  }
+  return obj;
+}
+
+function buildSmt(engine: TwinEngine): SmtScene {
+  const { scene } = engine;
+
+  const M = {
+    white: new THREE.MeshStandardMaterial({ color: 0xf5f6f8, roughness: 0.3, metalness: 0.04 }),
+    graphite: new THREE.MeshStandardMaterial({ color: 0x2a2e35, roughness: 0.5, metalness: 0.35 }),
+    slate: new THREE.MeshStandardMaterial({ color: 0x4b5260, roughness: 0.45, metalness: 0.4 }),
+    steel: new THREE.MeshStandardMaterial({ color: 0xc8cdd5, roughness: 0.26, metalness: 0.85 }),
+    belt: new THREE.MeshStandardMaterial({ color: 0x1f2227, roughness: 0.8, metalness: 0.1 }),
+    glass: new THREE.MeshPhysicalMaterial({
+      color: 0xdfe8f3,
+      roughness: 0.05,
+      metalness: 0,
+      transparent: true,
+      opacity: 0.24,
+      depthWrite: false,
+      envMapIntensity: 1.6,
+    }),
+    head: new THREE.MeshStandardMaterial({ color: 0xff9f0a, roughness: 0.35, metalness: 0.1 }),
+    blue: new THREE.MeshStandardMaterial({ color: 0x0a84ff, roughness: 0.4 }),
+    scan: new THREE.MeshBasicMaterial({ color: 0x64d2ff, transparent: true, opacity: 0.6, depthWrite: false, toneMapped: false }),
+    screen: new THREE.MeshStandardMaterial({ color: 0x0b1220, roughness: 0.2, emissive: 0x2c6ecb, emissiveIntensity: 0.7 }),
+    reelBlue: new THREE.MeshStandardMaterial({ color: 0x2f6fd6, roughness: 0.45 }),
+    reelDark: new THREE.MeshStandardMaterial({ color: 0x1c1e23, roughness: 0.55 }),
+  };
+
+  /* ── Floor, apron, walls ─────────────────────────────── */
+  const apronMat = new THREE.MeshStandardMaterial({ color: 0xe1e4e8, roughness: 0.95 });
+  const apron = new THREE.Mesh(new THREE.PlaneGeometry(320, 260), apronMat);
+  apron.rotation.x = -Math.PI / 2;
+  apron.position.y = -0.31;
+  apron.receiveShadow = true;
+  scene.add(apron);
+
+  const floorMat = new THREE.MeshStandardMaterial({ map: floorTexture(), roughness: 0.82 });
+  const slabSide = new THREE.MeshStandardMaterial({ color: 0xc9cdd4, roughness: 0.8 });
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(64, 0.3, 38), [slabSide, slabSide, floorMat, slabSide, slabSide, slabSide]);
+  slab.position.y = -0.15;
+  slab.receiveShadow = true;
+  scene.add(slab);
+
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0xe6e8ec, roughness: 0.75 });
+  const capMat = std(0x3a3f47, 0.5, 0.3);
+  const back = place(new THREE.Mesh(new THREE.BoxGeometry(64.4, 2.8, 0.3), wallMat), 0, 1.4, -19.15, true);
+  const backCap = place(new THREE.Mesh(new THREE.BoxGeometry(64.4, 0.06, 0.34), capMat), 0, 2.83, -19.15);
+  scene.add(back, backCap);
+  [-1, 1].forEach((s) => {
+    scene.add(place(new THREE.Mesh(new THREE.BoxGeometry(0.3, 1.1, 38.3), wallMat), s * 32.15, 0.55, 0, true));
+    scene.add(place(new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.06, 38.3), capMat), s * 32.15, 1.13, 0));
+  });
+  for (let x = -32; x <= 32; x += 8) {
+    scene.add(place(new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.2, 0.32), capMat), x, 1.6, -18.95, true));
+  }
+
+  /* ── Board materials & slots ─────────────────────────── */
+  const boardMats = ([0, 1, 2] as const).map(
+    (s) => new THREE.MeshStandardMaterial({ map: pcbTexture(s), roughness: 0.42, metalness: 0.12 }),
+  );
+  const boardGeo = new THREE.BoxGeometry(0.62, 0.03, 0.5);
+  const BOARD_Y = 0.945;
+
+  const slots: number[] = [];
+  STATIONS.forEach((s, i) => {
+    if (s.kind === 'reflow') [-3.6, -1.2, 1.2, 3.6].forEach((o) => slots.push(s.x + o));
+    else slots.push(s.x);
+    const nxt = STATIONS[i + 1];
+    if (!nxt) return;
+    const a = s.x + s.len / 2;
+    const gap = nxt.x - nxt.len / 2 - a;
+    if (gap >= 0.85) {
+      const n = Math.max(1, Math.floor(gap / 1.25));
+      for (let k = 1; k <= n; k++) slots.push(a + (gap * k) / (n + 1));
     }
   });
+  const PRT_X = STATIONS[1].x;
+  const NPMA_X = STATIONS[3].x;
+  const slotStage = slots.map((x) => (x <= PRT_X + 0.01 ? 0 : x <= NPMA_X + 0.01 ? 1 : 2));
+  const S = slots.length;
 
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  /* ── Builders ─────────────────────────────────────────── */
+  const mesh = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, shadow = false) =>
+    place(new THREE.Mesh(geo, mat), x, y, z, shadow);
+
+  const glassCabinet = (len: number, depth: number, upH: number) => {
+    const g = new THREE.Group();
+    const baseH = 0.9;
+    const cap = 0.42;
+    const inner = len - cap * 2;
+    g.add(mesh(rbox(len, baseH, depth, 0.05), M.graphite, 0, baseH / 2, 0, true));
+    [-1, 1].forEach((s) => {
+      g.add(mesh(rbox(cap, upH, depth, 0.06), M.white, s * (len / 2 - cap / 2), baseH + upH / 2, 0, true));
+      g.add(mesh(new THREE.BoxGeometry(inner, 0.06, 0.08), M.white, 0, baseH + upH - 0.03, s * (depth / 2 - 0.04)));
+      g.add(mesh(new THREE.BoxGeometry(inner, upH - 0.06, 0.02), M.glass, 0, baseH + (upH - 0.06) / 2, s * (depth / 2 - 0.03)));
+    });
+    g.add(mesh(new THREE.BoxGeometry(inner, 0.02, depth - 0.16), M.glass, 0, baseH + upH - 0.02, 0));
+    g.add(mesh(new THREE.BoxGeometry(inner, 0.02, depth - 0.12), M.slate, 0, baseH + 0.01, 0));
+    g.add(contactShadow(len, depth, 0.34));
+    return { g, inner, top: baseH + upH };
+  };
+
+  const conveyor = (len: number) => {
+    const g = new THREE.Group();
+    g.add(mesh(new THREE.BoxGeometry(len, 0.14, 0.72), M.slate, 0, 0.8, 0, true));
+    g.add(mesh(new THREE.BoxGeometry(len, 0.02, 0.56), M.belt, 0, 0.89, 0));
+    [-0.31, 0.31].forEach((z) => g.add(mesh(new THREE.BoxGeometry(len, 0.06, 0.04), M.steel, 0, 0.93, z)));
+    [-1, 1].forEach((s) =>
+      [-0.3, 0.3].forEach((z) => g.add(mesh(new THREE.BoxGeometry(0.05, 0.74, 0.05), M.graphite, s * (len / 2 - 0.08), 0.37, z))),
+    );
+    return g;
+  };
+
+  /* ── Machines ─────────────────────────────────────────── */
+  const machines = new Map<string, MachineRef>();
+  type Anim = (st: number) => void;
+  const anims: Anim[] = [];
+  const zoneMats: THREE.MeshStandardMaterial[] = [];
+  const magazines: { obj: THREE.Object3D; line: number; dir: 1 | -1 }[] = [];
+  const reelGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.04, 20);
+  reelGeo.rotateZ(Math.PI / 2);
+
+  LINES.forEach((line, li) => {
+    const lz = line.z;
+
+    STATIONS.forEach((s, si) => {
+      const id = `${line.id}-${s.code}`;
+      const g = new THREE.Group();
+      g.position.set(s.x, 0, lz);
+      const ph = li * 1.7 + si * 0.9;
+      let top = 1.7;
+
+      if (s.kind === 'loader' || s.kind === 'unloader') {
+        g.add(mesh(rbox(s.len, 0.9, s.depth, 0.05), M.white, 0, 0.45, 0, true));
+        g.add(mesh(rbox(s.len + 0.02, 0.08, s.depth + 0.02, 0.03), M.graphite, 0, 0.04, 0));
+        const mag = new THREE.Group();
+        [-0.42, 0.42].forEach((x) =>
+          [-0.36, 0.36].forEach((z) => mag.add(mesh(new THREE.BoxGeometry(0.05, 0.86, 0.05), M.graphite, x, 0.43, z))),
+        );
+        mag.add(mesh(new THREE.BoxGeometry(0.9, 0.04, 0.78), M.graphite, 0, 0.88, 0));
+        for (let k = 0; k < 8; k++) mag.add(mesh(boardGeo, boardMats[s.kind === 'loader' ? 0 : 2], 0, 0.09 + k * 0.1, 0));
+        mag.position.y = 0.92;
+        g.add(mag);
+        magazines.push({ obj: mag, line: li, dir: s.kind === 'loader' ? 1 : -1 });
+        g.add(mesh(rbox(0.32, 0.24, 0.05, 0.02), M.graphite, -0.3, 0.68, s.depth / 2 + 0.02));
+        g.add(mesh(new THREE.PlaneGeometry(0.26, 0.18), M.screen, -0.3, 0.68, s.depth / 2 + 0.047));
+        g.add(contactShadow(s.len, s.depth, 0.3));
+        top = 0.9;
+      } else if (s.kind === 'reflow') {
+        g.add(mesh(rbox(s.len, 0.86, s.depth, 0.05), M.graphite, 0, 0.43, 0, true));
+        g.add(mesh(rbox(s.len, 0.6, s.depth + 0.06, 0.08), M.white, 0, 1.16, 0, true));
+        g.add(mesh(new THREE.BoxGeometry(s.len - 0.12, 0.018, 0.01), M.graphite, 0, 0.93, s.depth / 2 + 0.035));
+        const pitch = (s.len - 1.1) / 10;
+        for (let z = 0; z < 10; z++) {
+          const [r, gg, b] = zoneRgb(ZONES[z]);
+          const m = new THREE.MeshStandardMaterial({
+            color: 0x2a2f37,
+            roughness: 0.4,
+            metalness: 0.3,
+            emissive: new THREE.Color(r / 255, gg / 255, b / 255),
+            emissiveIntensity: 0.6,
+          });
+          zoneMats.push(m);
+          g.add(mesh(new THREE.BoxGeometry(pitch - 0.08, 0.024, s.depth - 0.34), m, -s.len / 2 + 0.55 + pitch * (z + 0.5), 1.472, 0));
+        }
+        const mouth = std(0x2a1a10, 0.5, 0, 0xff7a1a, 1.6);
+        [-1, 1].forEach((d) => g.add(mesh(new THREE.BoxGeometry(0.03, 0.16, 0.72), mouth, d * (s.len / 2 + 0.005), 0.96, 0)));
+        [-1, 1].forEach((d) => {
+          const c = mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.8, 20), M.steel, d * (s.len / 2 - 1.2), 1.86, -s.depth / 2 + 0.45, true);
+          g.add(c);
+        });
+        g.add(mesh(rbox(0.52, 0.36, 0.08, 0.03), M.graphite, -s.len / 2 + 0.6, 1.12, s.depth / 2 + 0.07));
+        g.add(mesh(new THREE.PlaneGeometry(0.44, 0.28), M.screen, -s.len / 2 + 0.6, 1.12, s.depth / 2 + 0.112));
+        g.add(contactShadow(s.len, s.depth, 0.34));
+        top = 1.48;
+      } else if (s.kind === 'fct') {
+        g.add(mesh(rbox(s.len, 0.92, s.depth, 0.05), M.graphite, 0, 0.46, 0, true));
+        g.add(mesh(new THREE.BoxGeometry(s.len - 0.5, 0.04, s.depth - 0.5), M.steel, 0, 0.94, 0));
+        g.add(mesh(new THREE.BoxGeometry(s.len - 0.1, 1.0, s.depth - 0.1), M.glass, 0, 1.42, 0));
+        [-1, 1].forEach((x) =>
+          [-1, 1].forEach((z) =>
+            g.add(mesh(new THREE.BoxGeometry(0.07, 1.0, 0.07), M.white, x * (s.len / 2 - 0.06), 1.42, z * (s.depth / 2 - 0.06))),
+          ),
+        );
+        g.add(mesh(rbox(s.len, 0.1, s.depth, 0.04), M.white, 0, 1.97, 0, true));
+        const ram = mesh(rbox(1.15, 0.18, 1.0, 0.04), M.blue, 0, 1.6, 0, true);
+        g.add(ram);
+        anims.push((st) => {
+          const p = (st * 0.42 + ph) % 1;
+          const press = p < 0.18 ? easeInOut(p / 0.18) : p < 0.55 ? 1 : p < 0.75 ? 1 - easeInOut((p - 0.55) / 0.2) : 0;
+          ram.position.y = 1.78 - press * 0.66;
+        });
+        g.add(contactShadow(s.len, s.depth, 0.34));
+        top = 2.02;
+      } else {
+        const upH = s.kind === 'mounter' ? 0.95 : 0.8;
+        const cab = glassCabinet(s.len, s.depth, upH);
+        g.add(cab.g);
+        top = cab.top;
+        const inner = cab.inner;
+
+        if (s.kind === 'mounter') {
+          const front = s.depth / 2 - 0.42;
+          [1, -1].forEach((side, gi) => {
+            const beam = mesh(new THREE.BoxGeometry(inner - 0.1, 0.08, 0.12), M.steel, 0, 1.62, 0);
+            const head = mesh(rbox(0.3, 0.22, 0.24, 0.04), M.head, 0, -0.1, 0, true);
+            const nozzle = mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.16, 10), M.graphite, 0, -0.27, 0);
+            head.add(nozzle);
+            beam.add(head);
+            g.add(beam);
+            const gph = ph + gi * 0.37;
+            anims.push((st) => {
+              const p = (st * 1.55 + gph) % 1;
+              const k = p < 0.5 ? easeInOut(p * 2) : 1 - easeInOut((p - 0.5) * 2);
+              beam.position.z = side * lerp(front, 0.08, k);
+              head.position.x = Math.sin(st * 3.3 + gph * 4) * (inner / 2 - 0.45);
+              nozzle.position.y = -0.27 - Math.max(0, Math.sin(p * Math.PI * 4)) * 0.07;
+            });
+          });
+          g.add(mesh(rbox(s.len - 0.6, 0.62, 0.46, 0.04), M.steel, 0, 0.36, s.depth / 2 + 0.25, true));
+          for (let r = 0; r < 14; r++) {
+            g.add(mesh(reelGeo, r % 3 === 0 ? M.reelBlue : M.reelDark, -1.82 + r * 0.28, 0.86, s.depth / 2 + 0.42, true));
+          }
+        } else if (s.kind === 'printer') {
+          g.add(mesh(new THREE.BoxGeometry(inner - 0.12, 0.012, s.depth - 0.5), M.steel, 0, 1.15, 0));
+          const squeegee = mesh(new THREE.BoxGeometry(0.07, 0.14, s.depth - 0.6), M.graphite, 0, 1.24, 0);
+          g.add(squeegee);
+          anims.push((st) => (squeegee.position.x = Math.sin(st * 1.2 + ph) * (inner / 2 - 0.22)));
+        } else if (s.kind === 'spi' || s.kind === 'aoi' || s.kind === 'coater') {
+          const beam = mesh(new THREE.BoxGeometry(0.1, 0.08, s.depth - 0.3), M.steel, 0, 1.5, 0);
+          const head = mesh(rbox(0.24, 0.2, 0.24, 0.04), s.kind === 'coater' ? M.head : M.white, 0, -0.12, 0, true);
+          beam.add(head);
+          g.add(beam);
+          let bar: THREE.Mesh | null = null;
+          if (s.kind !== 'coater') {
+            bar = mesh(new THREE.BoxGeometry(0.035, 0.01, s.depth - 0.4), M.scan, 0, 0.96, 0);
+            g.add(bar);
+          }
+          anims.push((st) => {
+            if (s.kind === 'coater') {
+              beam.position.x = Math.cos(st * 2.2 + ph) * 0.42;
+              head.position.z = Math.sin(st * 2.2 + ph) * 0.3;
+            } else {
+              beam.position.x = Math.sin(st * 1.3 + ph) * (inner / 2 - 0.25);
+              head.position.z = Math.sin(st * 3.1 + ph) * (s.depth / 2 - 0.45);
+              if (bar) bar.position.x = beam.position.x;
+            }
+          });
+        }
+      }
+
+      const tower = buildTower();
+      tower.group.position.set(s.len / 2 - 0.22, top, -s.depth / 2 + 0.22);
+      g.add(tower.group);
+
+      const p = proxy(s.len + 0.05, top + 0.1, s.depth + (s.kind === 'mounter' ? 0.9 : 0.05));
+      if (s.kind === 'mounter') p.position.z = 0.42;
+      g.add(p);
+      engine.addPickable(p, id);
+      machines.set(id, { id, line: li, st: si, tower, state: id === ALERT_ID ? 'warn' : 'run' });
+      scene.add(g);
+
+      // Conveyor module to the next station
+      const nxt = STATIONS[si + 1];
+      if (nxt) {
+        const a = s.x + s.len / 2;
+        const b = nxt.x - nxt.len / 2;
+        if (b - a > 0.05) {
+          const c = conveyor(b - a + 0.1);
+          c.position.set((a + b) / 2, 0, lz);
+          scene.add(c);
+        }
+      }
+    });
+
+    // Operators: feeder bank and AOI review station
+    [
+      [-12.6, lz + 1.95],
+      [14.2, lz + 1.75],
+    ].forEach(([x, z], k) => {
+      const op = buildPerson(0x7cb6f2);
+      op.position.set(x, 0, z);
+      op.rotation.y = Math.PI;
+      op.userData.sway = li * 2 + k;
+      scene.add(op);
+      anims.push((st) => (op.rotation.y = Math.PI + Math.sin(st * 0.5 + op.userData.sway) * 0.35));
+    });
+  });
+
+  // Technician answering the feeder alert on SMT-02
+  const tech = buildPerson(0xffb340, 0xffb340);
+  tech.position.set(-4.6, 0, 1.95);
+  tech.rotation.y = Math.PI + 0.3;
+  scene.add(tech);
+  const cart = new THREE.Group();
+  cart.add(mesh(rbox(0.9, 0.7, 0.55, 0.04), M.slate, 0, 0.42, 0, true));
+  for (let r = 0; r < 4; r++) cart.add(mesh(reelGeo, r % 2 ? M.reelDark : M.reelBlue, -0.3 + r * 0.2, 0.98, 0, true));
+  cart.add(contactShadow(0.9, 0.55, 0.28));
+  cart.position.set(-3.4, 0, 2.15);
+  scene.add(cart);
+
+  /* ── Boards flowing (indexed stop-and-go transfer) ───── */
+  interface LineSim {
+    occ: (THREE.Mesh | null)[];
+    from: Float32Array;
+    pool: THREE.Mesh[];
+    timer: number;
+    hopT: number;
+    hopping: boolean;
+    takt: number;
+    counter: number;
+    magStep: number;
+  }
+  const sims: LineSim[] = LINES.map((line, li) => {
+    const sim: LineSim = {
+      occ: new Array(S).fill(null),
+      from: new Float32Array(S),
+      pool: [],
+      timer: li * 0.7,
+      hopT: 0,
+      hopping: false,
+      takt: line.takt,
+      counter: li * 3,
+      magStep: 0,
+    };
+    for (let i = 0; i < S + 2; i++) {
+      const b = new THREE.Mesh(boardGeo, boardMats[0]);
+      b.position.set(slots[0], BOARD_Y, line.z);
+      b.castShadow = true;
+      scene.add(b);
+      if (i < S && (i + li) % 9 !== 4) {
+        b.position.x = slots[i];
+        b.material = boardMats[slotStage[i]];
+        sim.occ[i] = b;
+      } else {
+        b.visible = false;
+        sim.pool.push(b);
+      }
+    }
+    return sim;
+  });
+
+  const stepLine = (sim: LineSim, sdt: number) => {
+    sim.timer += sdt;
+    if (!sim.hopping && sim.timer >= sim.takt * 0.42) {
+      const exiting = sim.occ[S - 1];
+      if (exiting) {
+        exiting.visible = false;
+        sim.pool.push(exiting);
+      }
+      for (let i = S - 1; i > 0; i--) sim.occ[i] = sim.occ[i - 1];
+      sim.counter++;
+      const spawn = sim.counter % 9 !== 4 ? (sim.pool.pop() ?? null) : null;
+      if (spawn) {
+        spawn.visible = true;
+        spawn.position.x = slots[0] - 1;
+        spawn.material = boardMats[0];
+        sim.magStep++;
+      }
+      sim.occ[0] = spawn;
+      for (let i = 0; i < S; i++) {
+        const b = sim.occ[i];
+        if (b) sim.from[i] = b.position.x;
+      }
+      sim.hopping = true;
+      sim.hopT = 0;
+    }
+    if (sim.hopping) {
+      sim.hopT = Math.min(1, sim.hopT + sdt / (sim.takt * 0.5));
+      const k = easeInOut(sim.hopT);
+      for (let i = 0; i < S; i++) {
+        const b = sim.occ[i];
+        if (b) b.position.x = lerp(sim.from[i], slots[i], k);
+      }
+      if (sim.hopT >= 1) {
+        sim.hopping = false;
+        sim.timer = 0;
+        for (let i = 0; i < S; i++) {
+          const b = sim.occ[i];
+          if (b) b.material = boardMats[slotStage[i]];
+        }
+      }
+    }
+  };
+
+  /* ── MSD dry cabinets & kitting carts ─────────────────── */
+  const shelfGeo = new THREE.BoxGeometry(2.0, 0.02, 0.62);
+  const cabReelGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.05, 18);
+  cabReelGeo.rotateX(Math.PI / 2);
+  const reelSlots: THREE.Matrix4[] = [];
+  const dummy = new THREE.Object3D();
+  for (let k = 0; k < 10; k++) {
+    const x = -22 + k * 4.9;
+    const cab = new THREE.Group();
+    cab.position.set(x, 0, -16.6);
+    cab.add(mesh(rbox(2.2, 2.0, 0.86, 0.05), M.graphite, 0, 1.0, 0, true));
+    cab.add(mesh(new THREE.BoxGeometry(2.0, 1.78, 0.02), M.glass, 0, 1.02, 0.44));
+    for (let sh = 0; sh < 4; sh++) {
+      cab.add(mesh(shelfGeo, M.steel, 0, 0.3 + sh * 0.44, 0.05));
+      for (let r = 0; r < 6; r++) {
+        if ((k * 7 + sh * 3 + r) % 5 === 0) continue;
+        dummy.position.set(x - 0.82 + r * 0.33, 0.47 + sh * 0.44, -16.6 + 0.2);
+        dummy.updateMatrix();
+        reelSlots.push(dummy.matrix.clone());
+      }
+    }
+    cab.add(mesh(new THREE.BoxGeometry(0.34, 0.12, 0.01), std(0x0b1a10, 0.3, 0, 0x30d158, 1.2), 0.62, 1.86, 0.441));
+    cab.add(contactShadow(2.2, 0.86, 0.3));
+    const p = proxy(2.25, 2.05, 0.95);
+    cab.add(p);
+    engine.addPickable(p, `MSD-${String(k + 1).padStart(2, '0')}`);
+    scene.add(cab);
+  }
+  const reelInst = new THREE.InstancedMesh(cabReelGeo, M.reelBlue, reelSlots.length);
+  reelSlots.forEach((m, i) => {
+    reelInst.setMatrixAt(i, m);
+    reelInst.setColorAt(i, new THREE.Color(i % 4 === 0 ? 0x1c1e23 : i % 7 === 0 ? 0xd9dde3 : 0x2f6fd6));
+  });
+  scene.add(reelInst);
+
+  [-15, -7.5, 7.5, 15].forEach((x) => {
+    const c = new THREE.Group();
+    c.add(mesh(rbox(1.6, 0.72, 0.7, 0.04), M.slate, 0, 0.44, 0, true));
+    for (let f = 0; f < 9; f++) c.add(mesh(new THREE.BoxGeometry(0.1, 0.28, 0.56), M.graphite, -0.64 + f * 0.16, 0.94, 0));
+    c.add(contactShadow(1.6, 0.7, 0.28));
+    c.position.set(x, 0, -14.4);
+    scene.add(c);
+  });
+
+  /* ── AMRs on a closed loop with docking stops ─────────── */
+  const loop = roundedLoop(-28.6, 28.6, -12.4, 14.4, 2.4);
+  const loopLen = loop.getLength();
+  const samples = loop.getSpacedPoints(600);
+  const uAt = (x: number, z: number) => {
+    let best = 0;
+    let bd = Infinity;
+    samples.forEach((p, i) => {
+      const d = (p.x - x) ** 2 + (p.z - z) ** 2;
+      if (d < bd) {
+        bd = d;
+        best = i;
+      }
+    });
+    return best / 600;
+  };
+  const stops = [
+    ...LINES.map((l) => uAt(-28.6, l.z)),
+    uAt(0, -12.4),
+    ...LINES.map((l) => uAt(28.6, l.z)),
+  ];
+  const amrs = [0, 0.34, 0.67].map((u, i) => {
+    const g = buildRobot('magazine');
+    scene.add(g);
+    const p = proxy(0.95, 1.1, 1.25);
+    g.add(p);
+    engine.addPickable(p, `AMR-0${i + 1}`);
+    return { g, u, dwell: 0, yaw: 0, docked: false, mine: stops.filter((_, k) => (k + i) % 2 === 0) };
+  });
+
+  /* ── Overlays ─────────────────────────────────────────── */
+  const bounds = { minX: -32, maxX: 32, minZ: -19, maxZ: 19 };
+  const ovThermal = new THREE.Group();
+  {
+    const spots: { x: number; z: number; r: number; v: number }[] = [];
+    LINES.forEach((l) => {
+      spots.push({ x: 5.8, z: l.z, r: 7.2, v: 0.8 }, { x: 8.1, z: l.z, r: 3.6, v: 0.55 });
+      [-12.2, -5.6].forEach((x) => spots.push({ x, z: l.z, r: 3.2, v: 0.32 }));
+      spots.push({ x: -21.8, z: l.z, r: 2.2, v: 0.2 }, { x: 14.6, z: l.z, r: 2, v: 0.18 }, { x: 22.2, z: l.z, r: 2, v: 0.2 });
+    });
+    const plane = new THREE.Mesh(
+      new THREE.PlaneGeometry(64, 38),
+      new THREE.MeshBasicMaterial({ map: heatTexture(spots, bounds), transparent: true, opacity: 0.92, depthWrite: false, toneMapped: false }),
+    );
+    plane.rotation.x = -Math.PI / 2;
+    plane.position.y = 0.03;
+    plane.renderOrder = 2;
+    ovThermal.add(plane);
+  }
+
+  const amrFlow = flowTexture('#0a84ff');
+  const ovAmr = new THREE.Group();
+  {
+    const pts = loop.getSpacedPoints(360).map((p) => p.setY(0.04));
+    const ribbon = new THREE.Mesh(
+      ribbonGeometry(pts, 1.1, true),
+      new THREE.MeshBasicMaterial({ map: amrFlow, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
+    );
+    ribbon.renderOrder = 2;
+    ovAmr.add(ribbon);
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0x0a84ff, transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false });
+    stops.forEach((u) => {
+      const p = loop.getPointAt(u);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.78, 40), ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(p.x, 0.045, p.z);
+      ovAmr.add(ring);
+    });
+  }
+
+  const ovEsd = new THREE.Group();
+  {
+    const fill = new THREE.Mesh(
+      new THREE.PlaneGeometry(55, 23.6),
+      new THREE.MeshBasicMaterial({ color: 0x30d158, transparent: true, opacity: 0.1, depthWrite: false, toneMapped: false }),
+    );
+    fill.rotation.x = -Math.PI / 2;
+    fill.position.set(0, 0.03, 0.4);
+    ovEsd.add(fill);
+    const edge = roundedLoop(-27.5, 27.5, -11.4, 12.2, 1.4, 0.05).getSpacedPoints(200);
+    ovEsd.add(
+      new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(edge),
+        new THREE.LineBasicMaterial({ color: 0x30d158, transparent: true, opacity: 1, toneMapped: false }),
+      ),
+    );
+    const postMat = std(0x30d158, 0.4, 0, 0x30d158, 1.2);
+    LINES.forEach((l) =>
+      [-26.9, 26.9].forEach((x) => ovEsd.add(mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.1, 12), postMat, x, 0.55, l.z + 1.6))),
+    );
+  }
+  const overlays: Record<Exclude<Overlay, 'none'>, THREE.Group> = { thermal: ovThermal, amr: ovAmr, esd: ovEsd };
+  const fade: Record<Exclude<Overlay, 'none'>, number> = { thermal: 0, amr: 0, esd: 0 };
+  Object.values(overlays).forEach((g) => {
+    setFade(g, 0);
+    scene.add(g);
+  });
+  let overlay: Overlay = 'none';
+
+  /* ── Theme ────────────────────────────────────────────── */
+  engine.onTheme((p) => {
+    floorMat.color.setHex(p.slab);
+    apronMat.color.setHex(p.apron);
+    wallMat.color.setHex(p.wall);
+  });
+
+  /* ── Per-frame update ─────────────────────────────────── */
+  let st = 0;
+  const tangent = new THREE.Vector3();
+
+  return {
+    machines,
+    amrPhase: (i) => (amrs[i]?.docked ? 'docked' : 'moving'),
+    setOverlay: (o) => (overlay = o),
+    tick: (dt, t, mult) => {
+      const sdt = dt * mult;
+      st += sdt;
+
+      sims.forEach((sim) => stepLine(sim, sdt));
+      anims.forEach((a) => a(st));
+      machines.forEach((m) => m.tower.set(m.state, t));
+
+      magazines.forEach((m) => {
+        const step = sims[m.line].magStep % 8;
+        const target = 0.92 + ((m.dir === 1 ? step : 7 - step) - 3.5) * 0.04;
+        m.obj.position.y = damp(m.obj.position.y, target, 6, dt);
+      });
+
+      const heat = fade.thermal;
+      zoneMats.forEach((m, i) => {
+        m.emissiveIntensity = (0.42 + heat * 1.4) * (1 + Math.sin(t * 1.8 + i * 0.7) * 0.06);
+      });
+
+      amrs.forEach((a) => {
+        if (a.dwell > 0) {
+          a.dwell -= sdt;
+          a.docked = true;
+        } else {
+          a.docked = false;
+          const prev = a.u;
+          a.u = (a.u + (sdt * 1.5) / loopLen) % 1;
+          const hit = a.mine.find((s) => (prev < s && a.u >= s) || (prev > a.u && (s > prev || s <= a.u)));
+          if (hit !== undefined && sdt > 0) {
+            a.u = hit;
+            a.dwell = 2.2;
+          }
+        }
+        const p = loop.getPointAt(a.u);
+        a.g.position.set(p.x, 0, p.z);
+        loop.getTangentAt(a.u, tangent);
+        a.yaw = dampAngle(a.yaw, Math.atan2(tangent.x, tangent.z), 8, dt);
+        a.g.rotation.y = a.yaw;
+      });
+
+      (Object.keys(overlays) as Exclude<Overlay, 'none'>[]).forEach((k) => {
+        const target = overlay === k ? 1 : 0;
+        if (Math.abs(fade[k] - target) < 0.002 && fade[k] === target) return;
+        fade[k] = damp(fade[k], target, 9, dt);
+        if (Math.abs(fade[k] - target) < 0.003) fade[k] = target;
+        setFade(overlays[k], fade[k]);
+      });
+      amrFlow.offset.x -= sdt * 1.2;
+    },
+  };
 }
 
-function buildEsdOperator(): THREE.Group {
-  const g = new THREE.Group();
-  // Cleanroom light-blue ESD smock + dark trousers + white ESD cap
-  const legs = new THREE.Mesh(
-    new THREE.BoxGeometry(0.3, 0.76, 0.22),
-    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.8 }),
-  );
-  legs.position.y = 0.38;
-  legs.castShadow = true;
-  g.add(legs);
+/* ==========================================================================
+   Inspector content
+   ========================================================================== */
 
-  const smock = new THREE.Mesh(
-    new THREE.BoxGeometry(0.38, 0.64, 0.25),
-    new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.55 }),
-  );
-  smock.position.y = 1.06;
-  smock.castShadow = true;
-  g.add(smock);
-
-  const head = new THREE.Mesh(
-    new THREE.SphereGeometry(0.13, 10, 10),
-    new THREE.MeshStandardMaterial({ color: 0xf2c6a0, roughness: 0.6 }),
-  );
-  head.position.y = 1.5;
-  g.add(head);
-
-  const cap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.142, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.6),
-    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 }),
-  );
-  cap.position.y = 1.52;
-  g.add(cap);
-  return g;
+interface Described extends Omit<InspectorProps, 'onLocate' | 'onClose' | 'onFollow' | 'following'> {
+  movable?: boolean;
+  short: string;
 }
 
-function buildCleanroomAmr(pcbTex: THREE.CanvasTexture): THREE.Group {
-  const g = new THREE.Group();
-  const base = new THREE.Mesh(
-    new THREE.BoxGeometry(1.15, 0.34, 0.82),
-    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3, metalness: 0.15 }),
-  );
-  base.position.y = 0.22;
-  base.castShadow = true;
-  g.add(base);
+const KIND_ICON: Record<Kind, LucideIcon> = {
+  loader: Archive,
+  printer: Layers,
+  spi: Eye,
+  mounter: Cpu,
+  reflow: Flame,
+  aoi: Eye,
+  coater: ShieldCheck,
+  fct: Activity,
+  unloader: Archive,
+};
 
-  const bumper = new THREE.Mesh(
-    new THREE.BoxGeometry(1.19, 0.07, 0.86),
-    new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0284c7, emissiveIntensity: 0.4 }),
-  );
-  bumper.position.y = 0.12;
-  g.add(bumper);
-
-  // Antistatic PCBA Magazine Rack on top of AMR
-  const rack = new THREE.Mesh(
-    new THREE.BoxGeometry(0.82, 0.68, 0.62),
-    new THREE.MeshStandardMaterial({ color: 0x27303f, roughness: 0.5, metalness: 0.4 }),
-  );
-  rack.position.y = 0.73;
-  rack.castShadow = true;
-  g.add(rack);
-
-  const topPcb = new THREE.Mesh(
-    new THREE.BoxGeometry(0.68, 0.04, 0.48),
-    new THREE.MeshStandardMaterial({ map: pcbTex, roughness: 0.5 }),
-  );
-  topPcb.position.y = 1.09;
-  g.add(topPcb);
-  return g;
+function describe(id: string, minutes: number, amrPhase: (i: number) => 'moving' | 'docked'): Described | null {
+  const ratio = minutes / 720;
+  if (id.startsWith('AMR-')) {
+    const i = Number(id.slice(4)) - 1;
+    const docked = amrPhase(i) === 'docked';
+    return {
+      icon: Bot,
+      kicker: 'AMR · 洁净车间物流',
+      title: `${id} 料框转运`,
+      short: `${id} 料框转运`,
+      tone: docked ? 'info' : 'ok',
+      status: docked ? '停靠装卸中' : '行驶中 · 1.2 m/s',
+      rows: [
+        ['当前任务', AMR_TASKS[i]],
+        ['载具', 'PCBA 防静电料框'],
+        ['电量', `${Math.round(86 - i * 9 - ratio * 18)}%`],
+        ['今日搬运', `${Math.round(120 + ratio * 260 - i * 14)} 次`],
+      ],
+      movable: true,
+    };
+  }
+  if (id.startsWith('MSD-')) {
+    const k = Number(id.slice(4));
+    return {
+      icon: Archive,
+      kicker: 'MSD · 湿敏元件管控',
+      title: `防潮柜 ${id}`,
+      short: `防潮柜 ${id}`,
+      tone: 'ok',
+      status: '湿度受控',
+      rows: [
+        ['柜内湿度', `${(2.4 + k * 0.13).toFixed(1)} % RH`],
+        ['温度', '24.6 °C'],
+        ['在库料盘', `${96 + k * 7} 盘`],
+        ['MSL 管控', 'Level 3 · 168 h'],
+      ],
+    };
+  }
+  const [lineId, ...rest] = id.split('-');
+  const code = rest.join('-');
+  const li = LINES.findIndex((l) => l.id === lineId);
+  const si = STATIONS.findIndex((s) => s.code === code);
+  if (li < 0 || si < 0) return null;
+  const line = LINES[li];
+  const s = STATIONS[si];
+  const warn = id === ALERT_ID;
+  const boards = Math.round((1800 + ratio * 4100) * line.share);
+  const specific: [string, string][] = {
+    loader: [
+      ['料框', '8 / 8 槽'],
+      ['上板节拍', `${line.takt} s`],
+    ],
+    printer: [
+      ['印刷压力', '6.5 kg'],
+      ['钢网寿命', '12,480 / 80,000 次'],
+    ],
+    spi: [
+      ['锡膏体积', '98.6 %'],
+      ['SPI 直通率', '99.82 %'],
+    ],
+    mounter: [
+      ['贴装速度', '49,200 CPH'],
+      ['抛料率', warn ? '0.041 %' : '0.026 %'],
+      ['飞达', warn ? '23 / 24 站 · #17 缺料' : '24 / 24 站'],
+    ],
+    reflow: [
+      ['峰值温度', '246.5 °C'],
+      ['残氧浓度', '610 ppm'],
+      ['链速', '0.92 m/min'],
+    ],
+    aoi: [
+      ['AOI 直通率', '99.64 %'],
+      ['误判率', '0.82 %'],
+    ],
+    coater: [
+      ['涂覆膜厚', '45 μm'],
+      ['涂覆良率', '99.91 %'],
+    ],
+    fct: [
+      ['测试通过率', '99.92 %'],
+      ['单板测试', '18 s'],
+    ],
+    unloader: [
+      ['料框', `${boards % 8} / 8 槽`],
+      ['下线去向', 'AMR → 五厂总装'],
+    ],
+  }[s.kind] as [string, string][];
+  const oee = (line.oee + ((si * 7) % 5) * 0.4 - (warn ? 2.6 : 0)).toFixed(1);
+  return {
+    icon: KIND_ICON[s.kind],
+    kicker: `${line.code} · ${s.code}`,
+    title: s.name,
+    short: `${line.code} · ${s.name}`,
+    tone: warn ? 'warn' : 'ok',
+    status: warn ? '预警 · 飞达 #17 缺料，约 6 分钟后待料' : '运行中',
+    rows: [['产线', `${line.code} · ${line.product}`], ...specific, ['今日过板', `${boards.toLocaleString()} 块`], ['设备 OEE', `${oee}%`]],
+    extra:
+      s.kind === 'reflow' ? (
+        <div className="tw-insp-extra">
+          <MiniBars values={ZONES} max={260} colors={ZONES.map(zoneCss)} labels={ZONES.map((_, i) => `Z${i + 1}`)} />
+        </div>
+      ) : undefined,
+  };
 }
+
+/* ==========================================================================
+   Component
+   ========================================================================== */
 
 export default function SmtTwin3D() {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [activeView, setActiveView] = useState<string>('overview');
-  const [overlay, setOverlay] = useState<SmtOverlay>('none');
+  const hud = useTwinHud();
+  const engineRef = useRef<TwinEngine | null>(null);
+  const sceneRef = useRef<SmtScene | null>(null);
+  const [activeView, setActiveView] = useState<string | null>(VIEWS[0].key);
+  const [overlay, setOverlay] = useState<Overlay>('none');
   const [playing, setPlaying] = useState(true);
-  const [speed, setSpeed] = useState<1 | 6 | 60 | 240>(6);
-  const [simMinutes, setSimMinutes] = useState<number>(115);
-  const [showNote, setShowNote] = useState(false);
-
-  const labelElsRef = useRef<Record<string, HTMLDivElement | null>>({});
-  const overlayGroupRef = useRef<THREE.Group | null>(null);
-  const simRef = useRef({ playing: true, speed: 6 });
+  const [speed, setSpeed] = useState<number>(6);
+  const [minutes, setMinutes] = useState(115);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [following, setFollowing] = useState(false);
+  const simRef = useRef({ playing: true, speed: 6, overlay: 'none' as Overlay });
 
   useEffect(() => {
     simRef.current.playing = playing;
     simRef.current.speed = speed;
   }, [playing, speed]);
 
-  const camCtrlRef = useRef({
-    targetPos: new THREE.Vector3(...SMT_VIEWS[0].pos),
-    targetLook: new THREE.Vector3(...SMT_VIEWS[0].look),
-  });
-
-  const selectView = (v: Preset) => {
-    setActiveView(v.key);
-    camCtrlRef.current.targetPos.set(...v.pos);
-    camCtrlRef.current.targetLook.set(...v.look);
-  };
-
   useEffect(() => {
-    const grp = overlayGroupRef.current;
-    if (!grp) return;
-    grp.children.forEach((c) => {
-      c.visible = c.name === `ov_${overlay}`;
-    });
+    simRef.current.overlay = overlay;
+    sceneRef.current?.setOverlay(overlay);
   }, [overlay]);
 
+  const { hostRef, stageRef, labelEls, showHint } = hud;
   useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-
-    const w = container.clientWidth || 1100;
-    const h = container.clientHeight || 680;
-
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xe6eaef);
-
-    const camera = new THREE.PerspectiveCamera(26, w / h, 0.5, 280);
-    camera.position.set(...SMT_VIEWS[0].pos);
-    const curLook = new THREE.Vector3(...SMT_VIEWS[0].look);
-    camera.lookAt(curLook);
-
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    renderer.setSize(w, h);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.06;
-
-    container.innerHTML = '';
-    container.appendChild(renderer.domElement);
-
-    // Bright Cleanroom Daylight Lighting + Soft Shadows
-    scene.add(new THREE.AmbientLight(0xffffff, 0.52));
-    scene.add(new THREE.HemisphereLight(0xffffff, 0xcfd6e2, 0.9));
-
-    const sun = new THREE.DirectionalLight(0xfffef9, 1.28);
-    sun.position.set(42, 68, 36);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.left = -46;
-    sun.shadow.camera.right = 46;
-    sun.shadow.camera.top = 38;
-    sun.shadow.camera.bottom = -38;
-    sun.shadow.camera.near = 15;
-    sun.shadow.camera.far = 160;
-    sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.03;
-    scene.add(sun);
-
-    const floorTex = createCleanroomFloorTexture();
-    const pcbTex = createPcbPanelTexture();
-
-    // Outer Ground & Cleanroom Slab (64m × 38m)
-    const outer = new THREE.Mesh(
-      new THREE.PlaneGeometry(200, 160),
-      new THREE.MeshStandardMaterial({ color: 0xd9dee6, roughness: 0.94 }),
+    const host = hostRef.current;
+    const stage = stageRef.current;
+    if (!host || !stage) return;
+    const engine = createTwinEngine({
+      host,
+      stage,
+      fov: 30,
+      near: 0.5,
+      far: 420,
+      view: VIEWS[0],
+      distance: [6, 120],
+      polar: [0.16, 1.32],
+      targetBounds: { minX: -30, maxX: 30, minZ: -18, maxZ: 18 },
+      shadow: { size: 2048, half: 40, pos: [28, 62, 34], far: 170 },
+      fog: [120, 300],
+      onHover: setHovered,
+      onSelect: (id) => {
+        setSelected(id);
+        setFollowing(false);
+      },
+      onUserMove: () => setActiveView(null),
+      onWheelBlocked: showHint,
+    });
+    engineRef.current = engine;
+    const built = buildSmt(engine);
+    sceneRef.current = built;
+    built.setOverlay(simRef.current.overlay);
+    engine.setLabels(
+      LABELS.map((l) => ({ id: l.id, pos: l.pos })),
+      (id) => labelEls.current[id] ?? null,
     );
-    outer.rotation.x = -Math.PI / 2;
-    outer.position.y = -0.06;
-    outer.receiveShadow = true;
-    scene.add(outer);
 
-    const slab = new THREE.Mesh(
-      new THREE.BoxGeometry(64, 0.3, 38),
-      new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.85 }),
-    );
-    slab.position.set(0, -0.15, 0);
-    slab.receiveShadow = true;
-    scene.add(slab);
-
-    // Low Cutaway Cleanroom Partition Walls with Glass Observation Strip
-    const matWall = new THREE.MeshStandardMaterial({ color: 0xd0d6e0, roughness: 0.72 });
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(64.4, 2.3, 0.32), matWall);
-    backWall.position.set(0, 1.15, -19.1);
-    backWall.castShadow = true;
-    scene.add(backWall);
-
-    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.3, 38.4), matWall);
-    leftWall.position.set(-32.1, 1.15, 0);
-    leftWall.castShadow = true;
-    scene.add(leftWall);
-
-    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.3, 38.4), matWall);
-    rightWall.position.set(32.1, 1.15, 0);
-    rightWall.castShadow = true;
-    scene.add(rightWall);
-
-    // Shared SMT Machine Materials
-    const matCabinetWhite = new THREE.MeshStandardMaterial({
-      color: 0xf4f6f9,
-      roughness: 0.36,
-      metalness: 0.12,
-    });
-    const matBaseDark = new THREE.MeshStandardMaterial({
-      color: 0x262f3d,
-      roughness: 0.58,
-      metalness: 0.32,
-    });
-    const matSlateTrim = new THREE.MeshStandardMaterial({
-      color: 0x475569,
-      roughness: 0.44,
-      metalness: 0.45,
-    });
-    const matWindow = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      roughness: 0.14,
-      metalness: 0.5,
-    });
-    const matStainless = new THREE.MeshStandardMaterial({
-      color: 0xcbd5e1,
-      roughness: 0.25,
-      metalness: 0.78,
-    });
-    const matReelBlue = new THREE.MeshStandardMaterial({
-      color: 0x2563eb,
-      roughness: 0.45,
-    });
-    const matReelDark = new THREE.MeshStandardMaterial({
-      color: 0x18181b,
-      roughness: 0.55,
-    });
-    const matTowerOk = new THREE.MeshStandardMaterial({
-      color: 0x10b981,
-      emissive: 0x10b981,
-      emissiveIntensity: 0.65,
-    });
-    const matReflowGlow = new THREE.MeshStandardMaterial({
-      color: 0xf97316,
-      emissive: 0xea580c,
-      emissiveIntensity: 0.85,
-    });
-    const matPcb = new THREE.MeshStandardMaterial({
-      map: pcbTex,
-      roughness: 0.42,
-      metalness: 0.2,
-    });
-
-    const addTowerLight = (parent: THREE.Object3D, x: number, y: number, z: number) => {
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.42, 8), matStainless);
-      pole.position.set(x, y + 0.21, z);
-      parent.add(pole);
-      const green = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.16, 10), matTowerOk);
-      green.position.set(x, y + 0.46, z);
-      parent.add(green);
-    };
-
-    // Build 3 Full Parallel High-Speed SMT Production Lines (Z = -8.6, 0.0, +8.6)
-    const mounterHeads: { mesh: THREE.Mesh; baseX: number; baseZ: number; phase: number }[] = [];
-    const fctPresses: THREE.Mesh[] = [];
-    const flowingPcbs: { mesh: THREE.Mesh; lineZ: number }[] = [];
-
-    const lineZs = [-8.6, 0.0, 8.6];
-
-    lineZs.forEach((lz, lineIdx) => {
-      const lineGroup = new THREE.Group();
-
-      // Continuous SMEMA Twin-Rail PCB Conveyor Spine (-26m to +26m)
-      const railBed = new THREE.Mesh(new THREE.BoxGeometry(52, 0.88, 0.82), matBaseDark);
-      railBed.position.set(0, 0.44, lz);
-      railBed.castShadow = true;
-      railBed.receiveShadow = true;
-      lineGroup.add(railBed);
-
-      [-0.36, 0.36].forEach((rz) => {
-        const guide = new THREE.Mesh(new THREE.BoxGeometry(52.2, 0.06, 0.05), matStainless);
-        guide.position.set(0, 0.91, lz + rz);
-        lineGroup.add(guide);
-      });
-
-      // [A] Automatic Magazine PCB Loader (-25.0)
-      const loader = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.55, 1.35), matCabinetWhite);
-      loader.position.set(-25.0, 0.78, lz);
-      loader.castShadow = true;
-      lineGroup.add(loader);
-
-      // [B] DEK Solder Paste Printer (-21.8) + KohYoung 3D SPI (-18.5)
-      [-21.8, -18.5].forEach((mx, i) => {
-        const body = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.72, 1.85), matCabinetWhite);
-        body.position.set(mx, 0.86, lz);
-        body.castShadow = true;
-        body.receiveShadow = true;
-        lineGroup.add(body);
-
-        const win = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.52, 1.89), matWindow);
-        win.position.set(mx, 1.32, lz);
-        lineGroup.add(win);
-
-        const trim = new THREE.Mesh(
-          new THREE.BoxGeometry(2.34, 0.14, 1.88),
-          i === 1 ? new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.4 }) : matSlateTrim,
-        );
-        trim.position.set(mx, 1.66, lz);
-        lineGroup.add(trim);
-        addTowerLight(lineGroup, mx + 0.85, 1.73, lz - 0.65);
-      });
-
-      // [C] Dual High-Speed Modular Chip Mounters (-12.2 and -5.6) WITH SMD FEEDER REEL BANKS!
-      [-12.2, -5.6].forEach((mx, mIdx) => {
-        const mounter = new THREE.Group();
-        const lower = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.92, 2.15), matBaseDark);
-        lower.position.y = 0.46;
-        lower.castShadow = true;
-        mounter.add(lower);
-
-        const upper = new THREE.Mesh(new THREE.BoxGeometry(4.75, 0.96, 2.05), matCabinetWhite);
-        upper.position.y = 1.4;
-        upper.castShadow = true;
-        upper.receiveShadow = true;
-        mounter.add(upper);
-
-        // Wide smoked safety window
-        const visor = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.48, 2.09), matWindow);
-        visor.position.y = 1.42;
-        mounter.add(visor);
-
-        // Front Feeder Cart Bank + 14 Round SMD Component Tape Reels!
-        const feederCart = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.68, 0.48), matStainless);
-        feederCart.position.set(0, 0.58, 1.26);
-        feederCart.castShadow = true;
-        mounter.add(feederCart);
-
-        const reelGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.045, 14);
-        reelGeo.rotateZ(Math.PI / 2);
-        for (let r = 0; r < 14; r++) {
-          const reel = new THREE.Mesh(reelGeo, r % 3 === 0 ? matReelBlue : matReelDark);
-          reel.position.set(-1.82 + r * 0.28, 0.86, 1.46);
-          reel.castShadow = true;
-          mounter.add(reel);
-        }
-
-        // Animated High-Speed X-Y Pick-and-Place Head inside Mounter
-        const head = new THREE.Mesh(
-          new THREE.BoxGeometry(0.42, 0.32, 0.52),
-          new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.35 }),
-        );
-        head.position.set(mx, 1.4, lz);
-        scene.add(head);
-        mounterHeads.push({ mesh: head, baseX: mx, baseZ: lz, phase: lineIdx * 1.7 + mIdx * 2.3 });
-
-        addTowerLight(mounter, 2.05, 1.88, -0.75);
-        mounter.position.set(mx, 0, lz);
-        lineGroup.add(mounter);
-      });
-
-      // [D] 10-Zone Nitrogen Reflow Soldering Oven (+5.8, length 9.8m!)
-      const oven = new THREE.Group();
-      const ovenBase = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.86, 1.95), matBaseDark);
-      ovenBase.position.y = 0.43;
-      ovenBase.castShadow = true;
-      oven.add(ovenBase);
-
-      const ovenHood = new THREE.Mesh(new THREE.BoxGeometry(9.8, 0.92, 2.08), matCabinetWhite);
-      ovenHood.position.y = 1.32;
-      ovenHood.castShadow = true;
-      ovenHood.receiveShadow = true;
-      oven.add(ovenHood);
-
-      // 10 Distinct Thermal Zone Top Panels
-      for (let zIdx = 0; zIdx < 10; zIdx++) {
-        const panel = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.08, 1.82), matSlateTrim);
-        panel.position.set(-4.25 + zIdx * 0.94, 1.81, 0);
-        oven.add(panel);
-      }
-
-      // Warm Reflow Thermal Glow at Tunnel Entry & Exit
-      [-4.91, 4.91].forEach((gx) => {
-        const glow = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.22, 0.76), matReflowGlow);
-        glow.position.set(gx, 0.98, 0);
-        oven.add(glow);
-      });
-
-      // Dual Stainless-Steel Nitrogen Exhaust Chimneys
-      [-3.8, 3.8].forEach((ex) => {
-        const duct = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 1.45, 14), matStainless);
-        duct.position.set(ex, 2.48, -0.45);
-        duct.castShadow = true;
-        oven.add(duct);
-      });
-
-      addTowerLight(oven, -4.4, 1.78, 0.78);
-      oven.position.set(5.8, 0, lz);
-      lineGroup.add(oven);
-
-      // [E] Post-Reflow 3D AOI (+14.6) + Conformal Coating (+18.4) + FCT Bed-of-Nails Tester (+22.2)
-      const aoi = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.78, 1.88), matCabinetWhite);
-      aoi.position.set(14.6, 0.89, lz);
-      aoi.castShadow = true;
-      lineGroup.add(aoi);
-      const aoiWin = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.55, 1.92), matWindow);
-      aoiWin.position.set(14.6, 1.34, lz);
-      lineGroup.add(aoiWin);
-      addTowerLight(lineGroup, 15.4, 1.78, lz - 0.65);
-
-      const coater = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.68, 1.82), matCabinetWhite);
-      coater.position.set(18.4, 0.84, lz);
-      coater.castShadow = true;
-      lineGroup.add(coater);
-
-      // Pneumatic FCT Bed-of-Nails Press Station
-      const fctBase = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.92, 1.75), matBaseDark);
-      fctBase.position.set(22.2, 0.46, lz);
-      fctBase.castShadow = true;
-      lineGroup.add(fctBase);
-
-      const fctGlass = new THREE.Mesh(
-        new THREE.BoxGeometry(2.3, 1.1, 1.7),
-        new THREE.MeshPhysicalMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.28 }),
-      );
-      fctGlass.position.set(22.2, 1.46, lz);
-      lineGroup.add(fctGlass);
-
-      const fctRam = new THREE.Mesh(
-        new THREE.BoxGeometry(1.15, 0.22, 1.05),
-        new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35 }),
-      );
-      fctRam.position.set(22.2, 1.55, lz);
-      scene.add(fctRam);
-      fctPresses.push(fctRam);
-
-      // [F] Magazine Unloader (+25.4)
-      const unloader = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.55, 1.35), matCabinetWhite);
-      unloader.position.set(25.4, 0.78, lz);
-      unloader.castShadow = true;
-      lineGroup.add(unloader);
-
-      // Cleanroom ESD Operators monitoring Feeder Bank & AOI
-      const op1 = buildEsdOperator();
-      op1.position.set(-9.0, 0, lz + 2.15);
-      op1.rotation.y = Math.PI;
-      lineGroup.add(op1);
-
-      const op2 = buildEsdOperator();
-      op2.position.set(14.6, 0, lz + 1.85);
-      op2.rotation.y = Math.PI;
-      lineGroup.add(op2);
-
-      // 14 Emerald-Green & Gold PCBA Panels gliding down each SMT line
-      for (let p = 0; p < 14; p++) {
-        const pcb = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.035, 0.52), matPcb);
-        pcb.position.set(-24.5 + p * 3.6, 0.92, lz);
-        scene.add(pcb);
-        flowingPcbs.push({ mesh: pcb, lineZ: lz });
-      }
-
-      scene.add(lineGroup);
-    });
-
-    // Back-Wall MSD Dry Cabinets & ESD Feeder Kitting Supermarket (Z = -16.2)
-    for (let i = 0; i < 12; i++) {
-      const rx = -24 + i * 4.3;
-      const cab = new THREE.Mesh(
-        new THREE.BoxGeometry(2.8, 2.25, 1.25),
-        i % 3 === 0 ? matBaseDark : matCabinetWhite,
-      );
-      cab.position.set(rx, 1.125, -16.5);
-      cab.castShadow = true;
-      cab.receiveShadow = true;
-      scene.add(cab);
-    }
-
-    // 3 Autonomous Cleanroom AMRs shuttling PCBA magazines & reels along front corridor
-    const amrs: { mesh: THREE.Group; offset: number; dir: number }[] = [];
-    [0, 0.36, 0.71].forEach((off, idx) => {
-      const amr = buildCleanroomAmr(pcbTex);
-      amr.position.set(-22 + idx * 18, 0, 15.2);
-      scene.add(amr);
-      amrs.push({ mesh: amr, offset: off, dir: idx % 2 === 0 ? 1 : -1 });
-    });
-
-    // Floor Analytical Overlays (Thermal / AMR / ESD)
-    const ovGroup = new THREE.Group();
-    const mkLayer = (
-      name: string,
-      boxes: { x: number; z: number; w: number; d: number; c: number; op: number }[],
-    ) => {
-      const g = new THREE.Group();
-      g.name = name;
-      g.visible = false;
-      boxes.forEach((b) => {
-        const m = new THREE.Mesh(
-          new THREE.PlaneGeometry(b.w, b.d),
-          new THREE.MeshBasicMaterial({
-            color: b.c,
-            transparent: true,
-            opacity: b.op,
-            depthWrite: false,
-          }),
-        );
-        m.rotation.x = -Math.PI / 2;
-        m.position.set(b.x, 0.06, b.z);
-        g.add(m);
-      });
-      return g;
-    };
-
-    ovGroup.add(
-      mkLayer('ov_thermal', [
-        { x: 5.8, z: -8.6, w: 11.5, d: 4.5, c: 0xef4444, op: 0.34 },
-        { x: 5.8, z: 0.0, w: 11.5, d: 4.5, c: 0xef4444, op: 0.34 },
-        { x: 5.8, z: 8.6, w: 11.5, d: 4.5, c: 0xef4444, op: 0.34 },
-        { x: -9, z: 0, w: 16, d: 24, c: 0x10b981, op: 0.16 },
-      ]),
-    );
-    ovGroup.add(
-      mkLayer('ov_amr', [
-        { x: 0, z: 15.2, w: 56, d: 3.4, c: 0x0284c7, op: 0.34 },
-        { x: -26, z: 0, w: 3.2, d: 32, c: 0x38bdf8, op: 0.28 },
-        { x: 26, z: 0, w: 3.2, d: 32, c: 0x38bdf8, op: 0.28 },
-      ]),
-    );
-    ovGroup.add(
-      mkLayer('ov_esd', [
-        { x: 0, z: 0, w: 58, d: 33, c: 0x10b981, op: 0.2 },
-      ]),
-    );
-    scene.add(ovGroup);
-    overlayGroupRef.current = ovGroup;
-
-    // Orbit & Zoom Interaction
-    let dragging = false;
-    let px = 0;
-    let py = 0;
-    const onDown = (e: PointerEvent) => {
-      dragging = true;
-      px = e.clientX;
-      py = e.clientY;
-    };
-    const onMove = (e: PointerEvent) => {
-      if (!dragging) return;
-      const dx = e.clientX - px;
-      const dy = e.clientY - py;
-      px = e.clientX;
-      py = e.clientY;
-      const offset = camCtrlRef.current.targetPos.clone().sub(camCtrlRef.current.targetLook);
-      const sph = new THREE.Spherical().setFromVector3(offset);
-      sph.theta -= dx * 0.0055;
-      sph.phi = Math.max(0.28, Math.min(1.22, sph.phi - dy * 0.0045));
-      offset.setFromSpherical(sph);
-      camCtrlRef.current.targetPos.copy(camCtrlRef.current.targetLook).add(offset);
-    };
-    const onUp = () => {
-      dragging = false;
-    };
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const offset = camCtrlRef.current.targetPos.clone().sub(camCtrlRef.current.targetLook);
-      const len = Math.max(16, Math.min(105, offset.length() + e.deltaY * 0.04));
-      offset.setLength(len);
-      camCtrlRef.current.targetPos.copy(camCtrlRef.current.targetLook).add(offset);
-    };
-
-    const dom = renderer.domElement;
-    dom.addEventListener('pointerdown', onDown);
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    dom.addEventListener('wheel', onWheel, { passive: false });
-
-    const ro = new ResizeObserver(() => {
-      if (!container) return;
-      const nw = container.clientWidth;
-      const nh = container.clientHeight;
-      if (nw > 0 && nh > 0) {
-        camera.aspect = nw / nh;
-        camera.updateProjectionMatrix();
-        renderer.setSize(nw, nh);
+    let acc = 0;
+    engine.onTick((dt, t) => {
+      const { playing: on, speed: spd } = simRef.current;
+      built.tick(dt, t, on ? SPEED_MULT[spd] : 0);
+      if (!on) return;
+      acc += dt * (spd / 60);
+      if (acc >= 0.2) {
+        const step = acc;
+        acc = 0;
+        setMinutes((m) => (m + step >= 720 ? 0 : m + step));
       }
     });
-    ro.observe(container);
-
-    // 60fps Render Loop
-    let rafId = 0;
-    let simPhase = 0;
-    let clockAcc = 0;
-    const clock = new THREE.Clock();
-    const projVec = new THREE.Vector3();
-
-    const animate = () => {
-      rafId = requestAnimationFrame(animate);
-      const dt = Math.min(clock.getDelta(), 0.05);
-      const { playing: isPlay, speed: spd } = simRef.current;
-
-      if (isPlay) {
-        const mult = spd === 1 ? 0.4 : spd === 6 ? 1.0 : spd === 60 ? 2.6 : 4.8;
-        simPhase += dt * mult;
-        clockAcc += dt * (spd / 60);
-        if (clockAcc >= 0.06) {
-          const step = clockAcc;
-          clockAcc = 0;
-          setSimMinutes((m) => (m + step >= 720 ? 0 : m + step));
-        }
-
-        // PCB panels gliding down the 3 SMT lines
-        flowingPcbs.forEach((item) => {
-          item.mesh.position.x += dt * 1.65 * mult;
-          if (item.mesh.position.x > 25.0) item.mesh.position.x = -24.8;
-        });
-
-        // High-speed X-Y pick-and-place heads darting rapidly
-        mounterHeads.forEach((h) => {
-          h.mesh.position.x = h.baseX + Math.sin(simPhase * 8.5 + h.phase) * 1.35;
-          h.mesh.position.z = h.baseZ + Math.cos(simPhase * 11.0 + h.phase) * 0.42;
-        });
-
-        // Pneumatic FCT bed-of-nails press stroke
-        fctPresses.forEach((ram, idx) => {
-          ram.position.y = 1.32 + Math.abs(Math.sin(simPhase * 2.2 + idx)) * 0.34;
-        });
-
-        // Cleanroom AMRs cruising front corridor
-        amrs.forEach((a, idx) => {
-          const u = (simPhase * 0.045 + a.offset) % 1;
-          const pingPong = u < 0.5 ? u * 2 : (1 - u) * 2;
-          a.mesh.position.x = -24 + pingPong * 48;
-          a.mesh.position.z = 14.6 + (idx % 2) * 1.4;
-          a.mesh.rotation.y = u < 0.5 ? Math.PI / 2 : -Math.PI / 2;
-        });
-      }
-
-      camera.position.lerp(camCtrlRef.current.targetPos, 0.08);
-      curLook.lerp(camCtrlRef.current.targetLook, 0.08);
-      camera.lookAt(curLook);
-
-      renderer.render(scene, camera);
-
-      const cw = container.clientWidth;
-      const ch = container.clientHeight;
-      ZONE_LABELS.forEach((z) => {
-        const el = labelElsRef.current[z.id];
-        if (!el) return;
-        projVec.set(...z.pos).project(camera);
-        if (projVec.z > 1) {
-          el.style.opacity = '0';
-          return;
-        }
-        const sx = (projVec.x * 0.5 + 0.5) * cw;
-        const sy = (-projVec.y * 0.5 + 0.5) * ch;
-        const hide = sx < 330 || sx > cw - 60 || sy < 86 || sy > ch - 104;
-        el.style.opacity = hide ? '0' : '1';
-        el.style.transform = `translate(-50%, -50%) translate(${sx}px, ${sy}px)`;
-      });
-    };
-    animate();
 
     return () => {
-      cancelAnimationFrame(rafId);
-      ro.disconnect();
-      dom.removeEventListener('pointerdown', onDown);
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      dom.removeEventListener('wheel', onWheel);
-      floorTex.dispose();
-      pcbTex.dispose();
-      renderer.dispose();
+      engine.dispose();
+      engineRef.current = null;
+      sceneRef.current = null;
     };
-  }, []);
+  }, [hostRef, stageRef, labelEls, showHint]);
 
-  const ratio = Math.min(1, Math.max(0.15, simMinutes / 720));
-  const boardsDone = Math.round(1800 + ratio * 4100);
+  const selectId = (id: string | null, focus = true) => {
+    const e = engineRef.current;
+    setSelected(id);
+    setFollowing(false);
+    e?.select(id);
+    e?.follow(null);
+    if (id && focus) {
+      e?.focus(id);
+      setActiveView(null);
+    }
+  };
 
-  return (
-    <div className="crate-twin-stage">
-      <div className="crate-canvas" ref={containerRef} />
+  const goView = (v: ViewPreset) => {
+    setActiveView(v.key);
+    engineRef.current?.flyTo(v.pos, v.look);
+  };
 
-      <div className="crate-labels-layer" aria-hidden="true">
-        {ZONE_LABELS.map((z) => (
-          <div
-            key={z.id}
-            ref={(el) => {
-              labelElsRef.current[z.id] = el;
-            }}
-            className="crate-zone-pill"
-          >
-            {z.label}
-          </div>
-        ))}
-      </div>
+  const goLine = (i: number) => {
+    setActiveView(null);
+    engineRef.current?.flyTo([-15, 12.5, LINES[i].z + 18], [-1, 1, LINES[i].z]);
+  };
 
-      {/* Top Floating Liquid-Glass Header */}
-      <div className="crate-hud-top">
-        <div className="crate-title-lockup">
-          <Cpu size={18} strokeWidth={2} />
-          <span className="crate-title-text">
-            电控车间 · SMT 贴装与 PCBA 全流程数字孪生
-          </span>
+  const amrPhase = (i: number) => sceneRef.current?.amrPhase(i) ?? 'moving';
+  const info = selected ? describe(selected, minutes, amrPhase) : null;
+  const tip = hovered ? (describe(hovered, minutes, amrPhase)?.short ?? null) : null;
+  const ratio = minutes / 720;
+  const boards = Math.round(1800 + ratio * 4100);
+
+  const panel = (
+    <>
+      <HudSection icon={Activity} title="实时产出" aside="Live">
+        <div className="tw-stats">
+          <HudStat label="今日 PCBA" value={boards.toLocaleString()} unit="块" />
+          <HudStat label="贴装速度" value="98,400" unit="CPH" />
         </div>
-
-        <div className="crate-view-pills">
-          {SMT_VIEWS.map((v) => (
-            <button
-              key={v.key}
-              type="button"
-              className={`crate-pill-btn ${activeView === v.key ? 'active' : ''}`}
-              onClick={() => selectView(v)}
-            >
-              {v.label}
-            </button>
+        <div className="tw-note">
+          抛料率 <b>0.028%</b> · AOI 直通率 <b>99.64%</b>
+        </div>
+      </HudSection>
+      <HudSection icon={Layers} title="产线状态" aside="3 / 3 运行">
+        <div className="tw-rows">
+          {LINES.map((l, i) => (
+            <HudRow
+              key={l.id}
+              tone={(i === 1 ? 'warn' : 'ok') as Tone}
+              title={l.code}
+              sub={i === 1 ? '贴片机 B 飞达缺料预警' : l.product}
+              value={`${l.takt}s`}
+              onClick={() => goLine(i)}
+            />
           ))}
         </div>
-      </div>
-
-      {/* Left Floating Telemetry Stack */}
-      <aside className="crate-left-stack">
-        <div className="crate-card">
-          <div className="crate-card-label">
-            <Activity size={13} />
-            <span>SMT 高速线实时工艺监控</span>
-          </div>
-
-          <div className="crate-kpi-pair num">
-            <div className="crate-kpi-box">
-              <div className="crate-micro">已产控制板 (PCBA)</div>
-              <div className="crate-big">{boardsDone.toLocaleString()}</div>
-            </div>
-            <div className="crate-kpi-box">
-              <div className="crate-micro">贴装速度 (CPH)</div>
-              <div className="crate-big">98,400</div>
-            </div>
-          </div>
-
-          <div className="crate-split-note num">
-            抛料率 0.028% · 3D AOI 直通率 99.64%
-          </div>
-
-          <div className="crate-card-label" style={{ marginTop: 4 }}>
-            <Thermometer size={13} />
-            <span>充氮回流焊炉温与环境</span>
-          </div>
-          <div className="crate-split-note num">
-            峰值 246.5°C · 残氧 610 ppm · ESD 100%
-          </div>
-
-          <div className="crate-overlay-grid" style={{ marginTop: 4 }}>
-            {(
-              [
-                ['none', '常规实景'],
-                ['thermal', '炉温热场'],
-                ['amr', 'AMR 动线'],
-                ['esd', 'ESD 防护区'],
-              ] as [SmtOverlay, string][]
-            ).map(([k, lbl]) => (
-              <button
-                key={k}
-                type="button"
-                className={`crate-ov-btn ${overlay === k ? 'active' : ''}`}
-                onClick={() => setOverlay(k)}
-              >
-                {lbl}
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            className="crate-why-btn"
-            onClick={() => setShowNote((v) => !v)}
-          >
-            <Info size={13} />
-            <span>{showNote ? '收起工艺说明' : 'SMT 产线数字孪生说明'}</span>
-          </button>
-          {showNote && (
-            <div className="crate-why-note">
-              还原上板机 → 锡膏印刷与 3D SPI → 双机高速贴片（含飞达料盘架）→ 十温区氮气回流焊 → 3D AOI → 三防涂覆与 FCT 针床全工序。
-            </div>
-          )}
+      </HudSection>
+      <HudSection icon={Eye} title="分析图层">
+        <HudSeg
+          value={overlay}
+          onChange={setOverlay}
+          options={[
+            { key: 'none', label: '实景', icon: Eye },
+            { key: 'thermal', label: '炉温热场', icon: Flame },
+            { key: 'amr', label: 'AMR 动线', icon: Route },
+            { key: 'esd', label: 'ESD 防护', icon: ShieldCheck },
+          ]}
+        />
+      </HudSection>
+      <HudSection icon={Thermometer} title="回流炉温曲线" aside="10 温区">
+        <MiniBars values={ZONES} max={260} colors={ZONES.map(zoneCss)} labels={ZONES.map((_, i) => `Z${i + 1}`)} />
+        <div className="tw-note">
+          峰值 <b>246.5°C</b> · 残氧 <b>610</b> ppm · 链速 <b>0.92</b> m/min
         </div>
+      </HudSection>
+      <HudSection icon={Boxes} title="五厂核心板卡内供" aside="JIT 2h">
+        <HudBar label="FOC 变频板" pct={82} value="2,010" color="var(--accent)" />
+        <HudBar label="蒸烤微温控板" pct={76} value="1,520" color="#30b0c7" />
+        <HudBar label="嵌洗电源板" pct={75} value="1,210" color="#5e5ce6" />
+      </HudSection>
+    </>
+  );
 
-        <div className="crate-card">
-          <div className="crate-card-head">
-            <strong>五厂核心板卡内供进度</strong>
-            <span className="num" style={{ fontSize: 11, color: '#71717a' }}>
-              JIT 2h 齐套
-            </span>
-          </div>
-
-          <div className="crate-wave-block num" style={{ borderTop: 'none', paddingTop: 2 }}>
-            <div className="crate-wave-row" style={{ gridTemplateColumns: '64px 1fr 42px' }}>
-              <span>FOC变频板</span>
-              <div className="crate-bar"><i style={{ width: '82%', background: '#0071e3' }} /></div>
-              <span>2010块</span>
-            </div>
-            <div className="crate-wave-row" style={{ gridTemplateColumns: '64px 1fr 42px' }}>
-              <span>燃热恒温板</span>
-              <div className="crate-bar"><i style={{ width: '76%', background: '#12a165' }} /></div>
-              <span>1520块</span>
-            </div>
-            <div className="crate-wave-row" style={{ gridTemplateColumns: '64px 1fr 42px' }}>
-              <span>嵌洗电源板</span>
-              <div className="crate-bar"><i style={{ width: '75%', background: '#e06d2b' }} /></div>
-              <span>1210块</span>
-            </div>
-          </div>
-        </div>
-      </aside>
-
-      <div className="crate-right-chip">
-        <Cpu size={14} />
-        <span>十万级防静电洁净车间 · 6/6 线满载</span>
-      </div>
-
-      {/* Bottom Playback Timeline */}
-      <div className="crate-timeline-bar">
-        <div className="crate-timeline-top">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <button
-              type="button"
-              className="crate-play-btn"
-              onClick={() => setPlaying((p) => !p)}
-            >
-              {playing ? <Pause size={14} /> : <Play size={14} />}
-            </button>
-            <button
-              type="button"
-              className="crate-icon-sq"
-              onClick={() => setSimMinutes(115)}
-            >
-              <SkipBack size={14} />
-            </button>
-            <span className="crate-clock num">{formatClock(simMinutes)}</span>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-            {([1, 6, 60, 240] as const).map((s) => (
-              <button
-                key={s}
-                type="button"
-                className={`crate-speed-btn num ${speed === s ? 'active' : ''}`}
-                onClick={() => setSpeed(s)}
-              >
-                {s}×
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="crate-scrubber-wrap">
-          <input
-            type="range"
-            min={0}
-            max={720}
-            step={1}
-            value={Math.round(simMinutes)}
-            onChange={(e) => setSimMinutes(+e.target.value)}
-            className="crate-scrubber"
+  return (
+    <TwinShell
+      hud={hud}
+      icon={Cpu}
+      kicker="Digital Twin · 电控车间"
+      title="SMT 贴装与 PCBA 全流程孪生"
+      views={VIEWS}
+      activeView={activeView}
+      onView={goView}
+      labels={LABELS}
+      tip={tip}
+      panel={panel}
+      status={
+        <button type="button" className="tw-status" data-tone="warn" onClick={() => selectId(ALERT_ID)}>
+          <AlertTriangle size={14} />1 项预警
+          <small>SMT-02 · 贴片机 B</small>
+        </button>
+      }
+      inspector={
+        info && selected ? (
+          <InspectorCard
+            {...info}
+            following={following}
+            onFollow={
+              info.movable
+                ? () => {
+                    const next = !following;
+                    setFollowing(next);
+                    engineRef.current?.follow(next ? selected : null);
+                    if (next) engineRef.current?.focus(selected, 0.9);
+                  }
+                : undefined
+            }
+            onLocate={() => {
+              engineRef.current?.focus(selected);
+              setActiveView(null);
+            }}
+            onClose={() => selectId(null)}
           />
-          <div className="crate-time-ticks num">
-            <span>08:00</span>
-            <span>11:00</span>
-            <span>14:00</span>
-            <span>17:00</span>
-            <span>20:00</span>
-          </div>
-        </div>
-      </div>
-    </div>
+        ) : null
+      }
+      onEscape={() => selectId(null)}
+      timeline={{
+        playing,
+        onToggle: () => setPlaying((v) => !v),
+        onReset: () => setMinutes(115),
+        clock: wallClock(8, minutes),
+        minutes,
+        max: 720,
+        onScrub: setMinutes,
+        speed,
+        speeds: SPEEDS,
+        onSpeed: setSpeed,
+        ticks: ['08:00', '11:00', '14:00', '17:00', '20:00'],
+      }}
+    />
   );
 }
